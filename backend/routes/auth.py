@@ -1,0 +1,214 @@
+"""Authentication, student profile, and settings routes."""
+
+from typing import Optional
+from fastapi import APIRouter, Body, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from .. import models
+from ..ai.gemini_client import GeminiService
+from ..database import get_db
+from ..services.auth_service import (
+    create_session_token,
+    ensure_default_subject,
+    hash_password,
+    verify_password,
+)
+from ..services.sample_data_service import load_sample_notes_for_user, seed_demo_analytics
+from .deps import get_current_user
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+class RegisterRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=60)
+    name: str = Field(..., min_length=1, max_length=120)
+    email: str = ""
+    password: str = Field(..., min_length=4, max_length=128)
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class SettingsUpdateRequest(BaseModel):
+    name: str | None = None
+    email: str | None = None
+    daily_study_goal_hours: float | None = None
+    preferred_theme: str | None = None
+    gemini_api_key: str | None = None
+    clear_gemini_key: bool = False
+
+
+class TestGeminiRequest(BaseModel):
+    api_key: Optional[str] = None
+    model_name: Optional[str] = None
+
+
+def _user_payload(user: models.User) -> dict:
+    gemini = GeminiService(api_key=user.gemini_api_key)
+    key_source = "custom" if user.gemini_api_key else ("env" if gemini.is_configured else "none")
+    return {
+        "id": user.id,
+        "username": user.username,
+        "name": user.name,
+        "email": user.email,
+        "role": getattr(user, "role", "student"),
+        "daily_study_goal_hours": user.daily_study_goal_hours,
+        "preferred_theme": user.preferred_theme,
+        "has_custom_gemini_key": bool(user.gemini_api_key),
+        "gemini_configured": gemini.is_configured,
+        "gemini_key_source": key_source,
+        "gemini_model": gemini.model_name,
+    }
+
+
+@router.post("/register")
+def register(payload: RegisterRequest, db: Session = Depends(get_db)):
+    username = payload.username.strip().lower()
+    existing = db.query(models.User).filter(models.User.username == username).first()
+    if existing:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username already exists.")
+
+    token = create_session_token()
+    user = models.User(
+        username=username,
+        name=payload.name.strip(),
+        email=payload.email.strip() or f"{username}@studybuddy.local",
+        password_hash=hash_password(payload.password),
+        session_token=token,
+        daily_study_goal_hours=2.0,
+        preferred_theme="light",
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+
+    ensure_default_subject(db, user.id)
+    return {"token": token, "user": _user_payload(user)}
+
+
+@router.post("/login")
+def login(payload: LoginRequest, db: Session = Depends(get_db)):
+    username = payload.username.strip().lower()
+    user = db.query(models.User).filter(models.User.username == username).first()
+    if not user or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
+
+    token = create_session_token()
+    user.session_token = token
+    db.commit()
+    db.refresh(user)
+    ensure_default_subject(db, user.id)
+    return {"token": token, "user": _user_payload(user)}
+
+
+@router.post("/demo-login")
+def demo_login(db: Session = Depends(get_db)):
+    """One-click sign-in as the default demo student account."""
+    user = db.query(models.User).filter(models.User.username == "student").first()
+    if not user:
+        user = models.User(
+            username="student",
+            name="Alex Student",
+            email="student@studybuddy.local",
+            role="student",
+            password_hash=hash_password("studybuddy123"),
+            daily_study_goal_hours=2.5,
+            preferred_theme="light",
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+    token = user.session_token or create_session_token()
+    user.session_token = token
+    db.commit()
+    db.refresh(user)
+    ensure_default_subject(db, user.id)
+    return {"token": token, "user": _user_payload(user)}
+
+
+@router.post("/admin-login")
+def admin_login(db: Session = Depends(get_db)):
+    """One-click sign-in as the default Study Buddy admin account."""
+    user = db.query(models.User).filter(models.User.username == "admin").first()
+    if not user:
+        user = models.User(
+            username="admin",
+            name="Study Buddy Admin",
+            email="admin@studybuddy.local",
+            role="admin",
+            password_hash=hash_password("admin123"),
+            daily_study_goal_hours=2.0,
+            preferred_theme="light",
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+    token = user.session_token or create_session_token()
+    user.session_token = token
+    db.commit()
+    db.refresh(user)
+    ensure_default_subject(db, user.id)
+    return {"token": token, "user": _user_payload(user)}
+
+
+@router.post("/logout")
+def logout(user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    user.session_token = None
+    db.commit()
+    return {"status": "logged_out"}
+
+
+@router.get("/me")
+def get_me(user: models.User = Depends(get_current_user)):
+    return {"user": _user_payload(user)}
+
+
+@router.put("/settings")
+def update_settings(
+    payload: SettingsUpdateRequest,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if payload.name is not None and payload.name.strip():
+        user.name = payload.name.strip()
+    if payload.email is not None:
+        user.email = payload.email.strip()
+    if payload.daily_study_goal_hours is not None:
+        user.daily_study_goal_hours = max(0.5, min(16.0, float(payload.daily_study_goal_hours)))
+    if payload.preferred_theme in {"light", "dark"}:
+        user.preferred_theme = payload.preferred_theme
+    if payload.clear_gemini_key:
+        user.gemini_api_key = None
+    elif payload.gemini_api_key is not None:
+        cleaned = payload.gemini_api_key.strip()
+        user.gemini_api_key = cleaned if cleaned else None
+
+    db.commit()
+    db.refresh(user)
+    return {"user": _user_payload(user)}
+
+
+@router.post("/test-gemini")
+def test_gemini(
+    payload: Optional[TestGeminiRequest] = Body(default=None),
+    user: models.User = Depends(get_current_user),
+):
+    candidate_key = payload.api_key.strip() if payload and payload.api_key else None
+    candidate_model = payload.model_name.strip() if payload and payload.model_name else None
+    gemini = GeminiService(api_key=candidate_key or user.gemini_api_key, model_name=candidate_model)
+    return gemini.test_connection()
+
+
+@router.post("/load-samples")
+def load_samples(
+    include_demo_analytics: bool = False,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if include_demo_analytics:
+        return seed_demo_analytics(db, user.id)
+    added = load_sample_notes_for_user(db, user.id)
+    return {"status": "ok", "added_documents": added}

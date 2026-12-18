@@ -1,0 +1,23 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Environment variables
+.env
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Local runtime data & uploads
+data/*.db
+data/*.db-*
+data/uploads/
+data/samples/
+exports/*.csv
+
+# OS / Editor
+.DS_Store
+Thumbs.db

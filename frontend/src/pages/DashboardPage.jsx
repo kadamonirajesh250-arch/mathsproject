@@ -1,0 +1,214 @@
+import React, { useEffect, useState } from 'react'
+import {
+  FileText,
+  BookOpen,
+  CheckCircle2,
+  Award,
+  Clock,
+  Flame,
+  AlertTriangle,
+  Sparkles,
+  ArrowRight,
+  Activity,
+} from 'lucide-react'
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from 'recharts'
+import { apiRequest } from '../api/client'
+
+export default function DashboardPage({ onNavigate, onPracticeWeakTopics }) {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const loadDashboard = async () => {
+    setLoading(true)
+    try {
+      const res = await apiRequest('/api/analytics/dashboard')
+      setData(res)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadDashboard()
+  }, [])
+
+  if (loading) return <div className="card">Loading your learning dashboard...</div>
+  if (error) return <div className="alert alert-danger">{error}</div>
+  if (!data) return null
+
+  const { kpis, weakest_topics, recent_activities, weekly_progress, subject_performance, recommendations } = data
+
+  const kpiCards = [
+    { label: 'Uploaded Documents', value: kpis.total_documents, icon: FileText, bg: 'var(--primary-soft)', color: 'var(--primary)' },
+    { label: 'Topics Studied', value: kpis.topics_studied, icon: BookOpen, bg: 'rgba(14,165,233,0.14)', color: 'var(--accent)' },
+    { label: 'Quizzes Attempted', value: kpis.quizzes_attempted, icon: CheckCircle2, bg: 'var(--success-soft)', color: 'var(--success)' },
+    { label: 'Average Quiz Score', value: `${kpis.average_quiz_score}%`, icon: Award, bg: 'var(--warning-soft)', color: 'var(--warning)' },
+    { label: 'Total Study Hours', value: `${kpis.total_study_hours}h`, icon: Clock, bg: 'rgba(124,58,237,0.14)', color: '#7c3aed' },
+    { label: 'Learning Streak', value: `${kpis.learning_streak}d`, icon: Flame, bg: 'var(--danger-soft)', color: 'var(--danger)' },
+  ]
+
+  return (
+    <div>
+      <div className="grid-kpis">
+        {kpiCards.map((k) => {
+          const Icon = k.icon
+          return (
+            <div key={k.label} className="kpi-card">
+              <div className="kpi-icon" style={{ background: k.bg, color: k.color }}>
+                <Icon size={22} />
+              </div>
+              <div>
+                <div className="kpi-value">{k.value}</div>
+                <div className="kpi-label">{k.label}</div>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-header">
+            <h3 className="card-title">Weekly Learning Progress</h3>
+            <span className="badge badge-primary">Last 7 Days</span>
+          </div>
+          <div style={{ width: '100%', height: 250 }}>
+            <ResponsiveContainer>
+              <AreaChart data={weekly_progress}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                <XAxis dataKey="day" stroke="var(--text-muted)" fontSize={12} />
+                <YAxis stroke="var(--text-muted)" fontSize={12} />
+                <Tooltip />
+                <Area type="monotone" dataKey="study_hours" name="Study Hours" stroke="#4f46e5" fill="#4f46e5" fillOpacity={0.18} />
+                <Area type="monotone" dataKey="quiz_score" name="Quiz Avg (%)" stroke="#10b981" fill="#10b981" fillOpacity={0.12} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-header">
+            <h3 className="card-title">Subject Performance</h3>
+            <span className="badge badge-neutral">Mastery %</span>
+          </div>
+          <div style={{ width: '100%', height: 250 }}>
+            <ResponsiveContainer>
+              <BarChart data={subject_performance}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                <XAxis dataKey="module" stroke="var(--text-muted)" fontSize={11} />
+                <YAxis domain={[0, 100]} stroke="var(--text-muted)" fontSize={12} />
+                <Tooltip />
+                <Bar dataKey="mastery" name="Mastery %" fill="#0ea5e9" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-header">
+            <h3 className="card-title">
+              <AlertTriangle size={18} color="var(--warning)" /> Weakest Topics
+            </h3>
+            <button type="button" className="btn btn-primary btn-sm" onClick={onPracticeWeakTopics}>
+              Practice My Weak Topics
+            </button>
+          </div>
+          {weakest_topics.length === 0 ? (
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+              Take a quiz or load demo analytics in Settings to see weak-topic detection in action.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {weakest_topics.map((t) => (
+                <div key={t.id} style={{ padding: 12, borderRadius: 10, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                    <strong>{t.name}</strong>
+                    <span className={`badge ${t.accuracy < 50 ? 'badge-danger' : t.accuracy < 75 ? 'badge-warning' : 'badge-success'}`}>
+                      {t.correct_attempts}/{t.total_attempts} ({t.accuracy}%)
+                    </span>
+                  </div>
+                  <div className="progress-track">
+                    <div
+                      className="progress-fill"
+                      style={{
+                        width: `${t.accuracy}%`,
+                        background: t.accuracy < 50 ? 'var(--danger)' : t.accuracy < 75 ? 'var(--warning)' : 'var(--success)',
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="card">
+          <div className="card-header">
+            <h3 className="card-title">
+              <Sparkles size={18} color="var(--primary)" /> Personalized Recommendations
+            </h3>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
+            {recommendations.map((rec, idx) => (
+              <div
+                key={idx}
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  background: 'var(--primary-soft)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>{rec.title}</div>
+                  <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>{rec.reason}</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => rec.action === 'Practice My Weak Topics' ? onPracticeWeakTopics() : onNavigate(rec.target_tab)}
+                >
+                  {rec.action} <ArrowRight size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <h4 style={{ fontSize: '0.92rem', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Activity size={16} /> Recent Activities
+          </h4>
+          {recent_activities.length === 0 ? (
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>No recent study sessions logged yet.</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {recent_activities.slice(0, 5).map((act) => (
+                <div key={act.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', paddingBottom: 6, borderBottom: '1px solid var(--border)' }}>
+                  <span>{act.description}</span>
+                  <span style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap', marginLeft: 10 }}>{act.duration_minutes}m</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
