@@ -1,10 +1,11 @@
 """FastAPI entry point for Study Buddy."""
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .database import init_db
@@ -19,9 +20,13 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Study Buddy – AI-Powered Personal Study Assistant",
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
+
+extra_origins = [
+    o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
@@ -30,11 +35,34 @@ app.add_middleware(
         "http://127.0.0.1:5173",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        *extra_origins,
     ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    return response
+
+
+@app.exception_handler(Exception)
+async def safe_unhandled_exception_handler(_request: Request, exc: Exception):
+    print(f"[StudyBuddy] Unhandled error: {exc.__class__.__name__}: {exc}")
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An unexpected server error occurred. Please try again."},
+    )
+
 
 app.include_router(auth.router)
 app.include_router(admin.router)

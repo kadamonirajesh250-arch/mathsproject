@@ -1,5 +1,7 @@
-"""Authentication, student profile, and settings routes."""
+"""Authentication, student profile, password management, and settings routes."""
 
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -19,17 +21,26 @@ from .deps import get_current_user
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
+SESSION_TTL_DAYS = 7
+USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,60}$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
 
 class RegisterRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=60)
     name: str = Field(..., min_length=1, max_length=120)
     email: str = ""
-    password: str = Field(..., min_length=4, max_length=128)
+    password: str = Field(..., min_length=6, max_length=128)
 
 
 class LoginRequest(BaseModel):
     username: str
     password: str
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=6, max_length=128)
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -46,6 +57,10 @@ class TestGeminiRequest(BaseModel):
     model_name: Optional[str] = None
 
 
+def _session_expiry() -> datetime:
+    return datetime.now(timezone.utc) + timedelta(days=SESSION_TTL_DAYS)
+
+
 def _user_payload(user: models.User) -> dict:
     gemini = GeminiService(api_key=user.gemini_api_key)
     key_source = "custom" if user.gemini_api_key else ("env" if gemini.is_configured else "none")
@@ -55,18 +70,29 @@ def _user_payload(user: models.User) -> dict:
         "name": user.name,
         "email": user.email,
         "role": getattr(user, "role", "student"),
+        "is_active": getattr(user, "is_active", True),
         "daily_study_goal_hours": user.daily_study_goal_hours,
         "preferred_theme": user.preferred_theme,
         "has_custom_gemini_key": bool(user.gemini_api_key),
         "gemini_configured": gemini.is_configured,
         "gemini_key_source": key_source,
         "gemini_model": gemini.model_name,
+        "created_at": user.created_at.isoformat() if user.created_at else None,
     }
 
 
 @router.post("/register")
 def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     username = payload.username.strip().lower()
+    if not USERNAME_RE.match(username):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Username must be 3-60 characters using only letters, numbers, '.', '_', or '-'.",
+        )
+    email = payload.email.strip()
+    if email and not EMAIL_RE.match(email):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid email address format.")
+
     existing = db.query(models.User).filter(models.User.username == username).first()
     if existing:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username already exists.")
@@ -75,9 +101,11 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     user = models.User(
         username=username,
         name=payload.name.strip(),
-        email=payload.email.strip() or f"{username}@studybuddy.local",
+        email=email or f"{username}@studybuddy.local",
+        is_active=True,
         password_hash=hash_password(payload.password),
         session_token=token,
+        session_expires_at=_session_expiry(),
         daily_study_goal_hours=2.0,
         preferred_theme="light",
     )
@@ -95,9 +123,15 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     user = db.query(models.User).filter(models.User.username == username).first()
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
+    if not getattr(user, "is_active", True):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account has been suspended. Please contact an administrator.",
+        )
 
     token = create_session_token()
     user.session_token = token
+    user.session_expires_at = _session_expiry()
     db.commit()
     db.refresh(user)
     ensure_default_subject(db, user.id)
@@ -114,6 +148,7 @@ def demo_login(db: Session = Depends(get_db)):
             name="Alex Student",
             email="student@studybuddy.local",
             role="student",
+            is_active=True,
             password_hash=hash_password("studybuddy123"),
             daily_study_goal_hours=2.5,
             preferred_theme="light",
@@ -121,8 +156,12 @@ def demo_login(db: Session = Depends(get_db)):
         db.add(user)
         db.commit()
         db.refresh(user)
+    if not getattr(user, "is_active", True):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Demo student account is suspended.")
+
     token = user.session_token or create_session_token()
     user.session_token = token
+    user.session_expires_at = _session_expiry()
     db.commit()
     db.refresh(user)
     ensure_default_subject(db, user.id)
@@ -131,7 +170,7 @@ def demo_login(db: Session = Depends(get_db)):
 
 @router.post("/admin-login")
 def admin_login(db: Session = Depends(get_db)):
-    """One-click sign-in as the default Study Buddy admin account."""
+    """Sign-in helper for the default Study Buddy admin account."""
     user = db.query(models.User).filter(models.User.username == "admin").first()
     if not user:
         user = models.User(
@@ -139,6 +178,7 @@ def admin_login(db: Session = Depends(get_db)):
             name="Study Buddy Admin",
             email="admin@studybuddy.local",
             role="admin",
+            is_active=True,
             password_hash=hash_password("admin123"),
             daily_study_goal_hours=2.0,
             preferred_theme="light",
@@ -148,6 +188,7 @@ def admin_login(db: Session = Depends(get_db)):
         db.refresh(user)
     token = user.session_token or create_session_token()
     user.session_token = token
+    user.session_expires_at = _session_expiry()
     db.commit()
     db.refresh(user)
     ensure_default_subject(db, user.id)
@@ -157,6 +198,7 @@ def admin_login(db: Session = Depends(get_db)):
 @router.post("/logout")
 def logout(user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
     user.session_token = None
+    user.session_expires_at = None
     db.commit()
     return {"status": "logged_out"}
 
@@ -166,16 +208,42 @@ def get_me(user: models.User = Depends(get_current_user)):
     return {"user": _user_payload(user)}
 
 
+@router.post("/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect.")
+    if payload.current_password == payload.new_password:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New password must differ from current password.")
+
+    user.password_hash = hash_password(payload.new_password)
+    new_token = create_session_token()
+    user.session_token = new_token
+    user.session_expires_at = _session_expiry()
+    db.commit()
+    db.refresh(user)
+    return {"status": "password_updated", "token": new_token, "user": _user_payload(user)}
+
+
 @router.put("/settings")
 def update_settings(
     payload: SettingsUpdateRequest,
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if payload.name is not None and payload.name.strip():
-        user.name = payload.name.strip()
+    if payload.name is not None:
+        clean_name = payload.name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Name cannot be empty.")
+        user.name = clean_name[:120]
     if payload.email is not None:
-        user.email = payload.email.strip()
+        clean_email = payload.email.strip()
+        if clean_email and not EMAIL_RE.match(clean_email):
+            raise HTTPException(status_code=400, detail="Invalid email address format.")
+        user.email = clean_email
     if payload.daily_study_goal_hours is not None:
         user.daily_study_goal_hours = max(0.5, min(16.0, float(payload.daily_study_goal_hours)))
     if payload.preferred_theme in {"light", "dark"}:

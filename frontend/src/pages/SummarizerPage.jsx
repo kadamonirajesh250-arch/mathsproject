@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Sparkles, Trash2, BookMarked } from 'lucide-react'
 import { apiRequest } from '../api/client'
 import MarkdownBlock from '../components/MarkdownBlock'
+import ConfirmModal from '../components/ConfirmModal'
 
 const SUMMARY_TYPES = [
   { id: 'one_line', label: 'One-Line Summary' },
@@ -28,6 +29,7 @@ export default function SummarizerPage({ preselectedDocId }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [warning, setWarning] = useState('')
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null)
 
   const loadData = async () => {
     try {
@@ -206,7 +208,7 @@ export default function SummarizerPage({ preselectedDocId }) {
                   <button
                     type="button"
                     className="btn btn-danger btn-sm"
-                    onClick={(e) => { e.preventDefault(); handleDeleteSummary(n.id) }}
+                    onClick={(e) => { e.preventDefault(); setConfirmDeleteId(n.id) }}
                   >
                     <Trash2 size={13} />
                   </button>
@@ -219,6 +221,20 @@ export default function SummarizerPage({ preselectedDocId }) {
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        open={Boolean(confirmDeleteId)}
+        title="Delete Saved Summary?"
+        message="Remove this AI-generated summary from your saved summaries list?"
+        confirmLabel="Delete Summary"
+        onConfirm={async () => {
+          if (confirmDeleteId) {
+            await handleDeleteSummary(confirmDeleteId)
+            setConfirmDeleteId(null)
+          }
+        }}
+        onCancel={() => setConfirmDeleteId(null)}
+      />
     </div>
   )
 }

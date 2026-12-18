@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Send, MessageSquare, GraduationCap, Trash2, BookOpen, AlertCircle, CheckCircle2, FileText } from 'lucide-react'
 import { apiRequest } from '../api/client'
 import MarkdownBlock from '../components/MarkdownBlock'
+import ConfirmModal from '../components/ConfirmModal'
 
 export default function AskBuddyPage() {
   const [subTab, setSubTab] = useState('chat') // chat | teach
@@ -15,6 +16,7 @@ export default function AskBuddyPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [warning, setWarning] = useState('')
+  const [confirmClearChat, setConfirmClearChat] = useState(false)
 
   // Teach Me Mode state
   const [teachTopic, setTeachTopic] = useState('')
@@ -239,7 +241,7 @@ export default function AskBuddyPage() {
               >
                 Exam-Answer Mode
               </button>
-              <button type="button" className="btn btn-danger btn-sm" onClick={clearHistory} title="Clear history">
+              <button type="button" className="btn btn-danger btn-sm" onClick={() => setConfirmClearChat(true)} title="Clear history">
                 <Trash2 size={14} /> Clear
               </button>
             </div>
@@ -445,6 +447,18 @@ export default function AskBuddyPage() {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={confirmClearChat}
+        title="Clear Chat History?"
+        message="This will permanently clear all Study Buddy Q&A messages in this conversation."
+        confirmLabel="Clear History"
+        onConfirm={async () => {
+          await clearHistory()
+          setConfirmClearChat(false)
+        }}
+        onCancel={() => setConfirmClearChat(false)}
+      />
     </div>
   )
 }

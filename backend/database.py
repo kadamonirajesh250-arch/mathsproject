@@ -62,11 +62,15 @@ def init_db():
     from .services.auth_service import ensure_default_subject, hash_password
 
     Base.metadata.create_all(bind=engine)
-    # Safe migration for existing SQLite databases missing Users.role
+    # Safe migrations for existing SQLite databases
     with engine.begin() as conn:
         cols = {row[1] for row in conn.execute(text("PRAGMA table_info(Users)")).fetchall()}
         if "role" not in cols:
             conn.execute(text("ALTER TABLE Users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'student'"))
+        if "is_active" not in cols:
+            conn.execute(text("ALTER TABLE Users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"))
+        if "session_expires_at" not in cols:
+            conn.execute(text("ALTER TABLE Users ADD COLUMN session_expires_at DATETIME"))
 
     db = SessionLocal()
     try:

@@ -29,8 +29,10 @@ class User(Base):
     name = Column(String(120), nullable=False, default="Student")
     email = Column(String(200), nullable=True)
     role = Column(String(20), nullable=False, default="student")  # student | admin
+    is_active = Column(Boolean, nullable=False, default=True)
     password_hash = Column(String(255), nullable=False, default="")
     session_token = Column(String(255), nullable=True, index=True)
+    session_expires_at = Column(DateTime, nullable=True)
     daily_study_goal_hours = Column(Float, nullable=False, default=2.0)
     preferred_theme = Column(String(20), nullable=False, default="light")
     gemini_api_key = Column(String(255), nullable=True)

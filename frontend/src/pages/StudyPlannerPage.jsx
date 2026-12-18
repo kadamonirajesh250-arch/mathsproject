@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { CalendarDays, CheckCircle2, RefreshCw, Bell, Trash2, Clock } from 'lucide-react'
 import { apiRequest } from '../api/client'
+import ConfirmModal from '../components/ConfirmModal'
 
 export default function StudyPlannerPage() {
   const [plans, setPlans] = useState([])
@@ -19,6 +20,7 @@ export default function StudyPlannerPage() {
   const [preferredTime, setPreferredTime] = useState('Evening (6:00 PM)')
   const [reminders, setReminders] = useState(true)
   const [loading, setLoading] = useState(false)
+  const [confirmDeletePlan, setConfirmDeletePlan] = useState(null)
   const [message, setMessage] = useState({ type: '', text: '' })
 
   const loadData = async () => {
@@ -329,7 +331,7 @@ export default function StudyPlannerPage() {
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleReschedule(p.id)}>
                         <RefreshCw size={14} /> Reschedule Missed ({p.stats.overdue})
                       </button>
-                      <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDeletePlan(p.id)}>
+                      <button type="button" className="btn btn-danger btn-sm" onClick={() => setConfirmDeletePlan(p)} title="Delete study plan">
                         <Trash2 size={14} />
                       </button>
                     </div>
@@ -429,6 +431,20 @@ export default function StudyPlannerPage() {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmDeletePlan)}
+        title="Delete Study Plan?"
+        message={confirmDeletePlan ? `Delete "${confirmDeletePlan.title}" and all its scheduled sessions?` : ''}
+        confirmLabel="Delete Plan"
+        onConfirm={async () => {
+          if (confirmDeletePlan) {
+            await handleDeletePlan(confirmDeletePlan.id)
+            setConfirmDeletePlan(null)
+          }
+        }}
+        onCancel={() => setConfirmDeletePlan(null)}
+      />
     </div>
   )
 }

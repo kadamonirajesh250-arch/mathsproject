@@ -17,6 +17,9 @@ from ..services.pdf_service import (
     NoExtractableTextError,
     extract_chapters_and_topics,
     extract_text_from_pdf_bytes,
+    safe_content_disposition_filename,
+    safe_upload_path,
+    sanitize_filename,
     sync_document_topics,
 )
 from ..services.syllabus import AGENT_NOTE_STYLES, SUBJECT_SUGGESTIONS
@@ -393,17 +396,20 @@ def download_document_file(
     if doc.file_path and Path(doc.file_path).exists():
         content = Path(doc.file_path).read_bytes()
         media_type = "application/pdf" if doc.file_type == "pdf" else "text/plain; charset=utf-8"
-        dl_name = doc.filename or f"{doc.title}.{doc.file_type}"
+        dl_name = safe_content_disposition_filename(doc.filename or f"{doc.title}.{doc.file_type}")
     else:
         content = doc.extracted_text.encode("utf-8")
         media_type = "text/plain; charset=utf-8"
-        dl_name = f"{doc.title}.txt"
+        dl_name = safe_content_disposition_filename(f"{doc.title}.txt")
 
     return Response(
         content=content,
         media_type=media_type,
         headers={"Content-Disposition": f'inline; filename="{dl_name}"'},
     )
+
+
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
 
 
 @router.post("/upload")
@@ -416,7 +422,7 @@ async def upload_document(
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    filename = file.filename or "uploaded_notes"
+    filename = sanitize_filename(file.filename or "uploaded_notes")
     lower = filename.lower()
     if not (lower.endswith(".pdf") or lower.endswith(".txt") or lower.endswith(".md")):
         raise HTTPException(status_code=400, detail="Only PDF (.pdf) and text (.txt, .md) files are supported.")
@@ -424,6 +430,8 @@ async def upload_document(
     raw_bytes = await file.read()
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds the 15 MB limit.")
 
     if lower.endswith(".pdf"):
         try:
@@ -450,8 +458,7 @@ async def upload_document(
     gemini = get_gemini_for_user(user)
     extracted_meta = _extract_and_merge_topics(extracted_text, doc_title, known_topics, gemini=gemini)
 
-    saved_name = f"{user.id}_{uuid.uuid4().hex[:8]}_{filename}"
-    saved_path = UPLOADS_DIR / saved_name
+    saved_path = safe_upload_path(UPLOADS_DIR, f"{user.id}_{uuid.uuid4().hex[:8]}", filename)
     saved_path.write_bytes(raw_bytes)
 
     category_label = (module_name or "").strip() or subj.name
@@ -633,8 +640,20 @@ def delete_document(
     )
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
+    file_path = doc.file_path
     db.delete(doc)
     db.commit()
+
+    # Clean up uploaded file on disk if no other document shares the path
+    if file_path:
+        other_ref = db.query(models.Document.id).filter(models.Document.file_path == file_path).first()
+        if not other_ref:
+            try:
+                p = Path(file_path).resolve()
+                if str(p).startswith(str(UPLOADS_DIR.resolve())) and p.is_file():
+                    p.unlink(missing_ok=True)
+            except Exception:
+                pass
     return {"status": "deleted", "id": doc_id}
 
 

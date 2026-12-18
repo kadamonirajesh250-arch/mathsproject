@@ -1,13 +1,140 @@
-"""PDF, TXT, and note text extraction plus subject-agnostic chapter/topic parsing."""
+"""PDF, TXT, and note text extraction, filename sanitization, and topic parsing."""
 
 import io
 import re
+import textwrap
 from collections import Counter
+from pathlib import Path
 from typing import Dict, List, Tuple
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
 from .. import models
+
+
+def sanitize_filename(filename: str) -> str:
+    """Strip directory traversal components and unsafe characters from uploaded filenames."""
+    base = Path(filename or "uploaded_notes").name
+    cleaned = re.sub(r"[^A-Za-z0-9._\- ]+", "_", base).strip(" .")
+    return (cleaned or "uploaded_notes")[:120]
+
+
+def safe_upload_path(uploads_dir: Path, prefix: str, filename: str) -> Path:
+    """Build a safe path inside uploads_dir and verify it cannot escape the directory."""
+    safe_name = sanitize_filename(filename)
+    candidate = (uploads_dir / f"{prefix}_{safe_name}").resolve()
+    root = uploads_dir.resolve()
+    if not str(candidate).startswith(str(root)):
+        raise ValueError("Invalid upload path.")
+    return candidate
+
+
+def safe_content_disposition_filename(name: str) -> str:
+    """Sanitize filename for Content-Disposition HTTP response headers."""
+    cleaned = re.sub(r'[\r\n"\\/;]+', "_", (name or "document")).strip()
+    return (cleaned or "document")[:120]
+
+
+def _pdf_escape(text: str) -> str:
+    ascii_text = (
+        text.replace("–", "-")
+        .replace("—", "-")
+        .replace("’", "'")
+        .replace("“", '"')
+        .replace("”", '"')
+        .replace("•", "-")
+        .replace("→", "->")
+        .replace("≤", "<=")
+        .replace("≥", ">=")
+    )
+    ascii_text = ascii_text.encode("latin-1", "replace").decode("latin-1")
+    return ascii_text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def build_text_pdf_bytes(title: str, sections: List[Tuple[str, List[str]]]) -> bytes:
+    """Build a valid multi-page text-based PDF 1.4 document extractable by pypdf."""
+    styled_lines: List[Tuple[bool, str]] = [(True, title), (False, "")]
+    for heading, paragraphs in sections:
+        styled_lines.append((True, heading))
+        for para in paragraphs:
+            wrapped = textwrap.wrap(para, width=84) or [""]
+            for w in wrapped:
+                styled_lines.append((False, w))
+            styled_lines.append((False, ""))
+
+    pages_lines: List[List[Tuple[bool, str]]] = []
+    current_page: List[Tuple[bool, str]] = []
+    y = 740
+    for is_heading, line in styled_lines:
+        step = 18 if is_heading else 14
+        if y - step < 55:
+            pages_lines.append(current_page)
+            current_page = []
+            y = 740
+        current_page.append((is_heading, line))
+        y -= step
+    if current_page:
+        pages_lines.append(current_page)
+
+    num_pages = len(pages_lines)
+    objects: Dict[int, bytes] = {}
+    page_ids: List[int] = []
+
+    next_id = 5
+    for page_items in pages_lines:
+        page_obj_id = next_id
+        content_obj_id = next_id + 1
+        next_id += 2
+        page_ids.append(page_obj_id)
+
+        stream_cmds = ["BT"]
+        cur_y = 740
+        for is_heading, line in page_items:
+            if line:
+                font = "/F2" if is_heading else "/F1"
+                size = 13 if is_heading else 10.5
+                stream_cmds.append(f"{font} {size} Tf")
+                stream_cmds.append(f"1 0 0 1 54 {cur_y} Tm ({_pdf_escape(line)}) Tj")
+            cur_y -= 18 if is_heading else 14
+        stream_cmds.append("ET")
+        stream_bytes = "\n".join(stream_cmds).encode("latin-1")
+
+        objects[content_obj_id] = (
+            f"<< /Length {len(stream_bytes)} >>\nstream\n".encode("latin-1")
+            + stream_bytes
+            + b"\nendstream"
+        )
+        objects[page_obj_id] = (
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> "
+            f"/Contents {content_obj_id} 0 R >>"
+        ).encode("latin-1")
+
+    kids_str = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    objects[2] = f"<< /Type /Pages /Kids [{kids_str}] /Count {num_pages} >>".encode("latin-1")
+    objects[3] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+    objects[4] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>"
+
+    buf = bytearray(b"%PDF-1.4\n")
+    offsets: Dict[int, int] = {}
+    total_objs = 4 + 2 * num_pages
+    for obj_id in range(1, total_objs + 1):
+        offsets[obj_id] = len(buf)
+        buf.extend(f"{obj_id} 0 obj\n".encode("latin-1"))
+        buf.extend(objects[obj_id])
+        buf.extend(b"\nendobj\n")
+
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {total_objs + 1}\n".encode("latin-1"))
+    buf.extend(b"0000000000 65535 f \n")
+    for obj_id in range(1, total_objs + 1):
+        buf.extend(f"{offsets[obj_id]:010d} 00000 n \n".encode("latin-1"))
+
+    buf.extend(
+        f"trailer\n<< /Size {total_objs + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("latin-1")
+    )
+    return bytes(buf)
 
 
 class NoExtractableTextError(ValueError):

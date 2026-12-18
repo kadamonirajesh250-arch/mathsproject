@@ -1,16 +1,17 @@
-import React, { useEffect, useState } from 'react'
+import React, { Suspense, lazy, useEffect, useState } from 'react'
 import { Menu, Sparkles } from 'lucide-react'
 import { apiRequest, getStoredToken, setStoredToken } from './api/client'
 import AuthScreen from './components/AuthScreen'
 import Sidebar, { NAV_ITEMS } from './components/Sidebar'
-import DashboardPage from './pages/DashboardPage'
-import NotesLibraryPage from './pages/NotesLibraryPage'
-import AskBuddyPage from './pages/AskBuddyPage'
-import StudyPlannerPage from './pages/StudyPlannerPage'
-import PracticeHubPage from './pages/PracticeHubPage'
-import ProgressHubPage from './pages/ProgressHubPage'
-import SettingsPage from './pages/SettingsPage'
-import AdminPage from './pages/AdminPage'
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage'))
+const NotesLibraryPage = lazy(() => import('./pages/NotesLibraryPage'))
+const AskBuddyPage = lazy(() => import('./pages/AskBuddyPage'))
+const StudyPlannerPage = lazy(() => import('./pages/StudyPlannerPage'))
+const PracticeHubPage = lazy(() => import('./pages/PracticeHubPage'))
+const ProgressHubPage = lazy(() => import('./pages/ProgressHubPage'))
+const SettingsPage = lazy(() => import('./pages/SettingsPage'))
+const AdminPage = lazy(() => import('./pages/AdminPage'))
 
 export default function App() {
   const [user, setUser] = useState(null)
@@ -222,58 +223,60 @@ export default function App() {
           </div>
         </header>
 
-        <div className="page-content">
-          {activeTab === 'admin' && user?.role === 'admin' && <AdminPage />}
-          {activeTab === 'dashboard' && (
-            <DashboardPage
-              onNavigate={navigateTo}
-              onPracticeWeakTopics={handlePracticeWeakTopics}
-            />
-          )}
-          {activeTab === 'notes' && (
-            <NotesLibraryPage
-              activeSubTab={notesSubTab}
-              onChangeSubTab={setNotesSubTab}
-              preselectedDocId={preselectedDocId}
-              onSelectDocForSummarizer={(docId) => {
-                setPreselectedDocId(docId)
-                setNotesSubTab('summarizer')
-              }}
-              onQuizDocument={(docId) => {
-                setPreselectedDocId(docId)
-                setPracticeSubTab('quiz')
-                setActiveTab('practice')
-              }}
-            />
-          )}
-          {activeTab === 'chat' && <AskBuddyPage />}
-          {activeTab === 'practice' && (
-            <PracticeHubPage
-              activeSubTab={practiceSubTab}
-              onChangeSubTab={setPracticeSubTab}
-              preselectedDocId={preselectedDocId}
-              weakTopicsMode={weakQuizTrigger}
-              onResetWeakMode={() => setWeakQuizTrigger(false)}
-            />
-          )}
-          {activeTab === 'progress' && (
-            <ProgressHubPage
-              activeSubTab={progressSubTab}
-              onChangeSubTab={setProgressSubTab}
-              onPracticeWeakTopics={handlePracticeWeakTopics}
-            />
-          )}
-          {activeTab === 'planner' && <StudyPlannerPage />}
-          {activeTab === 'settings' && (
-            <SettingsPage
-              user={user}
-              onUserUpdated={setUser}
-              theme={theme}
-              onToggleTheme={handleToggleTheme}
-              onLogout={handleLogout}
-              onNavigate={navigateTo}
-            />
-          )}
+        <div className="page-content page-fade" key={activeTab}>
+          <Suspense fallback={<div className="card">Loading workspace...</div>}>
+            {activeTab === 'admin' && user?.role === 'admin' && <AdminPage />}
+            {activeTab === 'dashboard' && (
+              <DashboardPage
+                onNavigate={navigateTo}
+                onPracticeWeakTopics={handlePracticeWeakTopics}
+              />
+            )}
+            {activeTab === 'notes' && (
+              <NotesLibraryPage
+                activeSubTab={notesSubTab}
+                onChangeSubTab={setNotesSubTab}
+                preselectedDocId={preselectedDocId}
+                onSelectDocForSummarizer={(docId) => {
+                  setPreselectedDocId(docId)
+                  setNotesSubTab('summarizer')
+                }}
+                onQuizDocument={(docId) => {
+                  setPreselectedDocId(docId)
+                  setPracticeSubTab('quiz')
+                  setActiveTab('practice')
+                }}
+              />
+            )}
+            {activeTab === 'chat' && <AskBuddyPage />}
+            {activeTab === 'practice' && (
+              <PracticeHubPage
+                activeSubTab={practiceSubTab}
+                onChangeSubTab={setPracticeSubTab}
+                preselectedDocId={preselectedDocId}
+                weakTopicsMode={weakQuizTrigger}
+                onResetWeakMode={() => setWeakQuizTrigger(false)}
+              />
+            )}
+            {activeTab === 'progress' && (
+              <ProgressHubPage
+                activeSubTab={progressSubTab}
+                onChangeSubTab={setProgressSubTab}
+                onPracticeWeakTopics={handlePracticeWeakTopics}
+              />
+            )}
+            {activeTab === 'planner' && <StudyPlannerPage />}
+            {activeTab === 'settings' && (
+              <SettingsPage
+                user={user}
+                onUserUpdated={setUser}
+                theme={theme}
+                onToggleTheme={handleToggleTheme}
+                onLogout={handleLogout}
+                onNavigate={navigateTo}
+              />
+            )}
+          </Suspense>
         </div>
       </main>
     </div>

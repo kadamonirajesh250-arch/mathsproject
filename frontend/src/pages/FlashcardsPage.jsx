@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Layers, Star, Download, ChevronLeft, ChevronRight, Sparkles, Trash2, RotateCw, Plus } from 'lucide-react'
 import { apiRequest, getDownloadUrl } from '../api/client'
+import ConfirmModal from '../components/ConfirmModal'
 
 export default function FlashcardsPage({ preselectedDocId = null }) {
   const [cards, setCards] = useState([])
@@ -17,6 +18,7 @@ export default function FlashcardsPage({ preselectedDocId = null }) {
   const [manualBack, setManualBack] = useState('')
   const [manualTopic, setManualTopic] = useState('')
   const [loading, setLoading] = useState(false)
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null)
   const [message, setMessage] = useState({ type: '', text: '' })
 
   const loadData = async () => {
@@ -258,7 +260,7 @@ export default function FlashcardsPage({ preselectedDocId = null }) {
               <button type="button" className="btn btn-success btn-sm" onClick={() => handleRate(activeCard.id, 'Easy')}>
                 Easy (7+ Days)
               </button>
-              <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(activeCard.id)} title="Delete card">
+              <button type="button" className="btn btn-danger btn-sm" onClick={() => setConfirmDeleteId(activeCard.id)} title="Delete card">
                 <Trash2 size={14} />
               </button>
             </div>
@@ -329,6 +331,20 @@ export default function FlashcardsPage({ preselectedDocId = null }) {
           </form>
         </div>
       </div>
+
+      <ConfirmModal
+        open={Boolean(confirmDeleteId)}
+        title="Delete Flashcard?"
+        message="Remove this flashcard from your active recall deck?"
+        confirmLabel="Delete Card"
+        onConfirm={async () => {
+          if (confirmDeleteId) {
+            await handleDelete(confirmDeleteId)
+            setConfirmDeleteId(null)
+          }
+        }}
+        onCancel={() => setConfirmDeleteId(null)}
+      />
     </div>
   )
 }

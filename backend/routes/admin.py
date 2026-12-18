@@ -1,67 +1,148 @@
-"""Admin routes: view all students, inspect progress, and push study PDFs across subjects."""
+"""Admin routes: platform analytics, student management, activity monitoring, reporting, and note distribution."""
 
+import csv
+import io
 import json
 import uuid
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from pathlib import Path
+from typing import Dict, List
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from pydantic import BaseModel, Field
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from .. import models
 from ..database import UPLOADS_DIR, get_db
 from ..services.adaptive_service import get_weak_topics_summary
-from ..services.auth_service import ensure_default_subject
+from ..services.auth_service import ensure_default_subject, hash_password
 from ..services.pdf_service import (
     NoExtractableTextError,
     extract_chapters_and_topics,
     extract_text_from_pdf_bytes,
+    safe_upload_path,
+    sanitize_filename,
     sync_document_topics,
 )
 from .deps import get_admin_user
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
 
-def _student_summary(db: Session, student: models.User) -> dict:
-    docs = db.query(models.Document).filter(models.Document.user_id == student.id).all()
-    pdf_docs = sum(1 for d in docs if d.file_type == "pdf")
-    quiz_results = (
-        db.query(models.QuizResult)
-        .filter(models.QuizResult.user_id == student.id)
-        .order_by(models.QuizResult.completed_at.desc())
+
+class UpdateStudentStatusRequest(BaseModel):
+    is_active: bool
+
+
+class ResetPasswordRequest(BaseModel):
+    new_password: str = Field(..., min_length=6, max_length=128)
+
+
+def _batch_student_summaries(db: Session, students: List[models.User]) -> List[dict]:
+    """Build student summaries using batched aggregate queries instead of per-student N+1 loops."""
+    if not students:
+        return []
+
+    student_ids = [s.id for s in students]
+
+    doc_stats = {
+        uid: (int(total or 0), int(pdfs or 0))
+        for uid, total, pdfs in (
+            db.query(
+                models.Document.user_id,
+                func.count(models.Document.id),
+                func.sum(case((models.Document.file_type == "pdf", 1), else_=0)),
+            )
+            .filter(models.Document.user_id.in_(student_ids))
+            .group_by(models.Document.user_id)
+            .all()
+        )
+    }
+
+    quiz_stats = {
+        uid: (int(cnt or 0), round(float(avg or 0.0), 1))
+        for uid, cnt, avg in (
+            db.query(
+                models.QuizResult.user_id,
+                func.count(models.QuizResult.id),
+                func.avg(models.QuizResult.score_percent),
+            )
+            .filter(models.QuizResult.user_id.in_(student_ids))
+            .group_by(models.QuizResult.user_id)
+            .all()
+        )
+    }
+
+    session_mins = {
+        uid: round(float(mins or 0.0) / 60.0, 2)
+        for uid, mins in (
+            db.query(
+                models.StudySession.user_id,
+                func.sum(models.StudySession.duration_minutes),
+            )
+            .filter(models.StudySession.user_id.in_(student_ids))
+            .group_by(models.StudySession.user_id)
+            .all()
+        )
+    }
+
+    flashcard_counts = dict(
+        db.query(models.Flashcard.user_id, func.count(models.Flashcard.id))
+        .filter(models.Flashcard.user_id.in_(student_ids))
+        .group_by(models.Flashcard.user_id)
         .all()
     )
-    avg_score = (
-        round(sum(r.score_percent for r in quiz_results) / len(quiz_results), 1)
-        if quiz_results
-        else 0.0
+
+    plan_counts = dict(
+        db.query(models.StudyPlan.user_id, func.count(models.StudyPlan.id))
+        .filter(models.StudyPlan.user_id.in_(student_ids))
+        .group_by(models.StudyPlan.user_id)
+        .all()
     )
-    sessions = db.query(models.StudySession).filter(models.StudySession.user_id == student.id).all()
-    total_hours = round(sum(s.duration_minutes for s in sessions) / 60.0, 2)
-    flashcards_count = db.query(models.Flashcard).filter(models.Flashcard.user_id == student.id).count()
-    plans_count = db.query(models.StudyPlan).filter(models.StudyPlan.user_id == student.id).count()
 
-    topics_summary = get_weak_topics_summary(db, student.id)
-    attempted_topics = [t for t in topics_summary if t["total_attempts"] > 0]
-    weak_topics = [t for t in attempted_topics if t["accuracy"] < 75.0]
-
-    return {
-        "id": student.id,
-        "username": student.username,
-        "name": student.name,
-        "email": student.email or "",
-        "role": student.role,
-        "daily_study_goal_hours": student.daily_study_goal_hours,
-        "documents_count": len(docs),
-        "pdf_count": pdf_docs,
-        "quizzes_attempted": len(quiz_results),
-        "average_score": avg_score,
-        "total_study_hours": total_hours,
-        "topics_studied": len(attempted_topics),
-        "weak_topics_count": len(weak_topics),
-        "flashcards_count": flashcards_count,
-        "study_plans_count": plans_count,
-        "gemini_configured": bool(student.gemini_api_key),
-        "created_at": student.created_at.isoformat(),
+    topic_stats = {
+        uid: (int(studied or 0), int(weak or 0))
+        for uid, studied, weak in (
+            db.query(
+                models.Subject.user_id,
+                func.sum(case((models.Topic.total_attempts > 0, 1), else_=0)),
+                func.sum(case(((models.Topic.total_attempts > 0) & (models.Topic.accuracy < 75.0), 1), else_=0)),
+            )
+            .join(models.Topic, models.Topic.subject_id == models.Subject.id)
+            .filter(models.Subject.user_id.in_(student_ids))
+            .group_by(models.Subject.user_id)
+            .all()
+        )
     }
+
+    rows: List[dict] = []
+    for student in students:
+        docs_cnt, pdf_cnt = doc_stats.get(student.id, (0, 0))
+        quizzes_cnt, avg_score = quiz_stats.get(student.id, (0, 0.0))
+        studied_cnt, weak_cnt = topic_stats.get(student.id, (0, 0))
+        rows.append(
+            {
+                "id": student.id,
+                "username": student.username,
+                "name": student.name,
+                "email": student.email or "",
+                "role": student.role,
+                "is_active": getattr(student, "is_active", True),
+                "daily_study_goal_hours": student.daily_study_goal_hours,
+                "documents_count": docs_cnt,
+                "pdf_count": pdf_cnt,
+                "quizzes_attempted": quizzes_cnt,
+                "average_score": avg_score,
+                "total_study_hours": session_mins.get(student.id, 0.0),
+                "topics_studied": studied_cnt,
+                "weak_topics_count": weak_cnt,
+                "flashcards_count": int(flashcard_counts.get(student.id, 0)),
+                "study_plans_count": int(plan_counts.get(student.id, 0)),
+                "gemini_configured": bool(student.gemini_api_key),
+                "created_at": student.created_at.isoformat(),
+            }
+        )
+    return rows
 
 
 @router.get("/overview")
@@ -75,17 +156,53 @@ def admin_overview(
         .order_by(models.User.created_at.asc())
         .all()
     )
-    student_rows = [_student_summary(db, s) for s in students]
+    student_rows = _batch_student_summaries(db, students)
     total_docs = sum(r["documents_count"] for r in student_rows)
     total_quizzes = sum(r["quizzes_attempted"] for r in student_rows)
     scored_students = [r["average_score"] for r in student_rows if r["quizzes_attempted"] > 0]
     platform_avg = round(sum(scored_students) / len(scored_students), 1) if scored_students else 0.0
     total_hours = round(sum(r["total_study_hours"] for r in student_rows), 2)
     subjects_count = db.query(models.Subject).count()
+    active_students = sum(1 for r in student_rows if r["is_active"])
+
+    # Subject distribution across stored documents for platform chart
+    subj_dist_rows = (
+        db.query(models.Subject.name, func.count(models.Document.id))
+        .join(models.Document, models.Document.subject_id == models.Subject.id)
+        .group_by(models.Subject.name)
+        .order_by(func.count(models.Document.id).desc())
+        .limit(8)
+        .all()
+    )
+    subject_distribution = [{"subject": name, "documents": int(cnt)} for name, cnt in subj_dist_rows]
+
+    # Recent platform study activity feed
+    user_map: Dict[int, models.User] = {s.id: s for s in students}
+    recent_sessions = (
+        db.query(models.StudySession)
+        .filter(models.StudySession.user_id.in_([s.id for s in students] or [0]))
+        .order_by(models.StudySession.started_at.desc())
+        .limit(12)
+        .all()
+    )
+    recent_activity = [
+        {
+            "id": sess.id,
+            "student_id": sess.user_id,
+            "student_name": user_map[sess.user_id].name if sess.user_id in user_map else "Student",
+            "username": user_map[sess.user_id].username if sess.user_id in user_map else "",
+            "activity_type": sess.activity_type,
+            "duration_minutes": sess.duration_minutes,
+            "description": sess.notes or sess.activity_type,
+            "timestamp": sess.started_at.isoformat(),
+        }
+        for sess in recent_sessions
+    ]
 
     return {
         "stats": {
             "total_students": len(student_rows),
+            "active_students": active_students,
             "total_documents": total_docs,
             "total_quizzes": total_quizzes,
             "platform_average_score": platform_avg,
@@ -93,6 +210,8 @@ def admin_overview(
             "subjects_count": subjects_count,
         },
         "students": student_rows,
+        "subject_distribution": subject_distribution,
+        "recent_activity": recent_activity,
     }
 
 
@@ -106,7 +225,7 @@ def admin_student_detail(
     if not student:
         raise HTTPException(status_code=404, detail="Student not found.")
 
-    summary = _student_summary(db, student)
+    summary = _batch_student_summaries(db, [student])[0]
     docs = (
         db.query(models.Document)
         .filter(models.Document.user_id == student.id)
@@ -171,17 +290,158 @@ def admin_student_detail(
     }
 
 
+@router.patch("/students/{student_id}/status")
+def update_student_status(
+    student_id: int,
+    payload: UpdateStudentStatusRequest,
+    admin: models.User = Depends(get_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Suspend or reactivate a student account."""
+    student = db.query(models.User).filter(models.User.id == student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found.")
+    if student.id == admin.id or getattr(student, "role", "student") == "admin":
+        raise HTTPException(status_code=400, detail="Administrator accounts cannot be suspended.")
+
+    student.is_active = bool(payload.is_active)
+    if not student.is_active:
+        student.session_token = None
+        student.session_expires_at = None
+    db.commit()
+    db.refresh(student)
+    return {"student": _batch_student_summaries(db, [student])[0]}
+
+
+@router.post("/students/{student_id}/reset-password")
+def reset_student_password(
+    student_id: int,
+    payload: ResetPasswordRequest,
+    admin: models.User = Depends(get_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Reset a student's password and invalidate their active session."""
+    student = db.query(models.User).filter(models.User.id == student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found.")
+    if student.id == admin.id or getattr(student, "role", "student") == "admin":
+        raise HTTPException(status_code=400, detail="Cannot reset an administrator password here.")
+
+    student.password_hash = hash_password(payload.new_password)
+    student.session_token = None
+    student.session_expires_at = None
+    db.commit()
+    return {"status": "password_reset", "student_id": student.id}
+
+
+@router.delete("/students/{student_id}")
+def delete_student_account(
+    student_id: int,
+    admin: models.User = Depends(get_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Delete a student account and clean up unreferenced uploaded files."""
+    student = db.query(models.User).filter(models.User.id == student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found.")
+    if student.id == admin.id or getattr(student, "role", "student") == "admin":
+        raise HTTPException(status_code=400, detail="Administrator accounts cannot be deleted.")
+
+    file_paths = [
+        d.file_path
+        for d in db.query(models.Document).filter(models.Document.user_id == student.id).all()
+        if d.file_path
+    ]
+    db.delete(student)
+    db.commit()
+
+    for fp in set(file_paths):
+        if not db.query(models.Document.id).filter(models.Document.file_path == fp).first():
+            try:
+                p = Path(fp).resolve()
+                if str(p).startswith(str(UPLOADS_DIR.resolve())) and p.is_file():
+                    p.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    return {"status": "deleted", "id": student_id}
+
+
+@router.get("/export-report")
+def export_admin_report(
+    _admin: models.User = Depends(get_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Download a CSV summary report of all student accounts and analytics."""
+    students = (
+        db.query(models.User)
+        .filter(models.User.role != "admin")
+        .order_by(models.User.created_at.asc())
+        .all()
+    )
+    rows = _batch_student_summaries(db, students)
+
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(
+        [
+            "Student ID",
+            "Name",
+            "Username",
+            "Email",
+            "Status",
+            "Stored Notes",
+            "PDFs",
+            "Quizzes Attempted",
+            "Average Score (%)",
+            "Study Hours",
+            "Topics Studied",
+            "Weak Topics",
+            "Flashcards",
+            "Study Plans",
+            "Created At",
+        ]
+    )
+    for r in rows:
+        writer.writerow(
+            [
+                r["id"],
+                r["name"],
+                r["username"],
+                r["email"],
+                "Active" if r["is_active"] else "Suspended",
+                r["documents_count"],
+                r["pdf_count"],
+                r["quizzes_attempted"],
+                r["average_score"],
+                r["total_study_hours"],
+                r["topics_studied"],
+                r["weak_topics_count"],
+                r["flashcards_count"],
+                r["study_plans_count"],
+                r["created_at"],
+            ]
+        )
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="study_buddy_admin_report.csv"'},
+    )
+
+
 @router.post("/upload-note-pdf")
 async def admin_upload_note_pdf(
     file: UploadFile = File(...),
     title: str = Form(""),
     subject_name: str = Form("General"),
     module_name: str = Form("General"),
+    target_student_id: int | None = Form(None),
     _admin: models.User = Depends(get_admin_user),
     db: Session = Depends(get_db),
 ):
-    """Upload a PDF or TXT note and add it into Notes Library for all students."""
-    filename = file.filename or "study_note.pdf"
+    """Upload a PDF or TXT note and add it into Notes Library for all students (or one targeted student)."""
+    filename = sanitize_filename(file.filename or "study_note.pdf")
     lower = filename.lower()
     if not (lower.endswith(".pdf") or lower.endswith(".txt") or lower.endswith(".md")):
         raise HTTPException(status_code=400, detail="Only PDF (.pdf) and text (.txt, .md) files are supported.")
@@ -189,6 +449,8 @@ async def admin_upload_note_pdf(
     raw_bytes = await file.read()
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds the 15 MB limit.")
 
     if lower.endswith(".pdf"):
         try:
@@ -205,15 +467,20 @@ async def admin_upload_note_pdf(
         page_count = max(1, len(extracted_text) // 1800)
         file_type = "txt"
 
-    saved_name = f"admin_{uuid.uuid4().hex[:8]}_{filename}"
-    saved_path = UPLOADS_DIR / saved_name
+    saved_path = safe_upload_path(UPLOADS_DIR, f"admin_{uuid.uuid4().hex[:8]}", filename)
     saved_path.write_bytes(raw_bytes)
 
     doc_title = title.strip() or filename.rsplit(".", 1)[0]
     clean_subj_name = subject_name.strip() or "General"
     category = module_name.strip() or clean_subj_name
 
-    students = db.query(models.User).filter(models.User.role != "admin").all()
+    q = db.query(models.User).filter(models.User.role != "admin")
+    if target_student_id:
+        q = q.filter(models.User.id == target_student_id)
+    students = q.all()
+    if target_student_id and not students:
+        raise HTTPException(status_code=404, detail="Target student not found.")
+
     for s in students:
         subj = (
             db.query(models.Subject)

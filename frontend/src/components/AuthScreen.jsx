@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { GraduationCap, LogIn, UserPlus, ShieldCheck } from 'lucide-react'
+import { GraduationCap, LogIn, UserPlus, ShieldCheck, Eye, EyeOff } from 'lucide-react'
 import { apiRequest, setStoredToken } from '../api/client'
 
 export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
@@ -8,6 +8,7 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
@@ -22,13 +23,17 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
+    if (mode === 'register' && password.length < 6) {
+      setError('Password must be at least 6 characters long.')
+      return
+    }
     setLoading(true)
     try {
       const endpoint = mode === 'register' ? '/api/auth/register' : '/api/auth/login'
       const body =
         mode === 'register'
-          ? { username, name, email, password }
-          : { username, password }
+          ? { username: username.trim(), name: name.trim(), email: email.trim(), password }
+          : { username: username.trim(), password }
       const data = await apiRequest(endpoint, {
         method: 'POST',
         body: JSON.stringify(body),
@@ -46,11 +51,11 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
     }
   }
 
-  const handleQuickAdminLogin = async () => {
+  const handleDemoStudentLogin = async () => {
     setError('')
     setLoading(true)
     try {
-      const data = await apiRequest('/api/auth/admin-login', { method: 'POST' })
+      const data = await apiRequest('/api/auth/demo-login', { method: 'POST' })
       setStoredToken(data.token)
       onAuthenticated(data.user)
     } catch (err) {
@@ -70,7 +75,7 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
           <div>
             <h1 style={{ fontSize: '1.4rem' }}>{isAdminMode ? 'Study Buddy Admin' : 'Study Buddy'}</h1>
             <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-              {isAdminMode ? 'Administrator Portal' : 'AI-Powered Personal Study Assistant'}
+              {isAdminMode ? 'Protected Administrator Portal' : 'AI-Powered Personal Study Assistant'}
             </span>
           </div>
         </div>
@@ -107,9 +112,10 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
             <label className="field-label">Username</label>
             <input
               className="input"
-              placeholder={isAdminMode ? 'Enter admin username (e.g. admin)' : 'Enter username'}
+              placeholder={isAdminMode ? 'Enter administrator username' : 'Enter username'}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
+              autoComplete="username"
               required
             />
           </div>
@@ -140,15 +146,28 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
           )}
 
           <div>
-            <label className="field-label">Password</label>
-            <input
-              className="input"
-              type="password"
-              placeholder="Enter password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
+            <label className="field-label">
+              Password {mode === 'register' && <span style={{ fontWeight: 400 }}>(min. 6 characters)</span>}
+            </label>
+            <div className="input-password-wrap">
+              <input
+                className="input"
+                type={showPassword ? 'text' : 'password'}
+                placeholder="Enter password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                required
+              />
+              <button
+                type="button"
+                className="input-eye-btn"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
           </div>
 
           <button className="btn btn-primary" type="submit" disabled={loading}>
@@ -156,14 +175,14 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
             {loading ? 'Signing in...' : isAdminMode ? 'Sign In to Admin Portal' : mode === 'login' ? 'Sign In' : 'Create Account'}
           </button>
 
-          {isAdminMode && (
+          {mode === 'login' && (
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={handleQuickAdminLogin}
+              onClick={handleDemoStudentLogin}
               disabled={loading}
             >
-              <ShieldCheck size={16} /> Quick Demo Admin Login
+              <GraduationCap size={16} /> Quick Demo Student Login
             </button>
           )}
         </form>

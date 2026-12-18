@@ -671,13 +671,15 @@ Return ONLY valid JSON with this exact schema:
                 return make_mcq(idx, facts[idx % len(facts)])
             left = [p[0] for p in unique_pairs]
             right = [p[1] for p in unique_pairs]
+            # Rotate right-hand options so they are not trivially aligned 1-to-1
+            right_rotated = right[1:] + right[:1] if len(right) > 1 else right
             mapping = {p[0]: p[1] for p in unique_pairs}
             return {
                 "question_type": "match_following",
                 "topic_name": pick_topic(facts[0][0], idx),
                 "difficulty": difficulty,
                 "question_text": "Match each concept from your selected notes with its explanation.",
-                "options": {"left": left, "right": right},
+                "options": {"left": left, "right": right_rotated},
                 "correct_answer": mapping,
                 "explanation": "Matched directly from definitions and descriptions in your stored notes.",
             }

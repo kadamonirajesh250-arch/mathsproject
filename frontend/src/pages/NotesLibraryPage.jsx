@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { apiRequest, getDownloadUrl } from '../api/client'
 import MarkdownBlock from '../components/MarkdownBlock'
+import ConfirmModal from '../components/ConfirmModal'
 import SummarizerPage from './SummarizerPage'
 
 export default function NotesLibraryPage({
@@ -66,6 +67,7 @@ export default function NotesLibraryPage({
   const [agentLoading, setAgentLoading] = useState(false)
 
   const [loading, setLoading] = useState(false)
+  const [confirmDeleteDoc, setConfirmDeleteDoc] = useState(null)
   const [message, setMessage] = useState({ type: '', text: '' })
 
   const fetchAll = async () => {
@@ -863,7 +865,7 @@ export default function NotesLibraryPage({
                       <button type="button" className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={() => onQuizDocument && onQuizDocument(doc.id)}>
                         <CheckSquare size={14} /> Quiz
                       </button>
-                      <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(doc.id)} title="Delete document">
+                      <button type="button" className="btn btn-danger btn-sm" onClick={() => setConfirmDeleteDoc(doc)} title="Delete document">
                         <Trash2 size={14} />
                       </button>
                     </div>
@@ -874,6 +876,20 @@ export default function NotesLibraryPage({
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmDeleteDoc)}
+        title="Delete Stored Note?"
+        message={confirmDeleteDoc ? `Delete "${confirmDeleteDoc.title}" from your Notes Library? Existing quiz history will remain, but this document will be removed.` : ''}
+        confirmLabel="Delete Note"
+        onConfirm={async () => {
+          if (confirmDeleteDoc) {
+            await handleDelete(confirmDeleteDoc.id)
+            setConfirmDeleteDoc(null)
+          }
+        }}
+        onCancel={() => setConfirmDeleteDoc(null)}
+      />
     </div>
   )
 }

@@ -380,3 +380,123 @@ def test_gemini_settings_and_admin_dashboard(client, auth_headers):
     spa_res = client.get("/admin")
     assert spa_res.status_code == 200
     assert "text/html" in spa_res.headers.get("content-type", "")
+
+
+def test_security_headers_sanitization_and_admin_management(client, auth_headers):
+    # Security headers are attached to responses
+    health_res = client.get("/api/health")
+    assert health_res.headers.get("x-content-type-options") == "nosniff"
+    assert health_res.headers.get("x-frame-options") == "SAMEORIGIN"
+
+    # Path traversal filename is sanitized cleanly inside uploads dir
+    trav_res = client.post(
+        "/api/notes/upload",
+        headers=auth_headers,
+        files={"file": ("../../evil_note.txt", io.BytesIO(b"Thermodynamics study notes content for testing."), "text/plain")},
+        data={"title": "Sanitized Upload", "subject_name": "Physics"},
+    )
+    assert trav_res.status_code == 200
+    doc = trav_res.json()["document"]
+    assert ".." not in (doc["filename"] or "")
+    assert "/" not in (doc["filename"] or "")
+    # Clean up uploaded doc
+    del_res = client.delete(f"/api/notes/documents/{doc['id']}", headers=auth_headers)
+    assert del_res.status_code == 200
+
+    # Registration validation rejects invalid username and short password
+    bad_user = client.post(
+        "/api/auth/register",
+        json={"username": "bad user!", "name": "Bad", "password": "password123"},
+    )
+    assert bad_user.status_code == 400
+    short_pw = client.post(
+        "/api/auth/register",
+        json={"username": "shortpwuser", "name": "Short", "password": "123"},
+    )
+    assert short_pw.status_code == 422
+
+    # Register a disposable student to test password change & admin management
+    reg_res = client.post(
+        "/api/auth/register",
+        json={
+            "username": "managedstudent",
+            "name": "Managed Student",
+            "email": "managed@studybuddy.local",
+            "password": "initialpassword",
+        },
+    )
+    assert reg_res.status_code == 200
+    student_id = reg_res.json()["user"]["id"]
+    student_token = reg_res.json()["token"]
+    stu_headers = {"Authorization": f"Bearer {student_token}"}
+
+    # Change password rotates session token and rejects old token
+    chg_res = client.post(
+        "/api/auth/change-password",
+        headers=stu_headers,
+        json={"current_password": "initialpassword", "new_password": "newstrongpassword"},
+    )
+    assert chg_res.status_code == 200
+    new_token = chg_res.json()["token"]
+    assert new_token != student_token
+    assert client.get("/api/auth/me", headers=stu_headers).status_code == 401
+    stu_headers = {"Authorization": f"Bearer {new_token}"}
+    assert client.get("/api/auth/me", headers=stu_headers).status_code == 200
+
+    # Admin login via standard /api/auth/login with seeded admin credentials
+    adm_login = client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": "admin123"},
+    )
+    assert adm_login.status_code == 200
+    adm_headers = {"Authorization": f"Bearer {adm_login.json()['token']}"}
+    admin_id = adm_login.json()["user"]["id"]
+
+    # Admin cannot suspend or delete self
+    assert client.patch(
+        f"/api/admin/students/{admin_id}/status",
+        headers=adm_headers,
+        json={"is_active": False},
+    ).status_code == 400
+    assert client.delete(f"/api/admin/students/{admin_id}", headers=adm_headers).status_code == 400
+
+    # Admin suspends student -> student is blocked (403)
+    susp_res = client.patch(
+        f"/api/admin/students/{student_id}/status",
+        headers=adm_headers,
+        json={"is_active": False},
+    )
+    assert susp_res.status_code == 200
+    assert susp_res.json()["student"]["is_active"] is False
+    assert client.post(
+        "/api/auth/login",
+        json={"username": "managedstudent", "password": "newstrongpassword"},
+    ).status_code == 403
+
+    # Admin reactivates and resets password
+    react_res = client.patch(
+        f"/api/admin/students/{student_id}/status",
+        headers=adm_headers,
+        json={"is_active": True},
+    )
+    assert react_res.status_code == 200
+    rst_res = client.post(
+        f"/api/admin/students/{student_id}/reset-password",
+        headers=adm_headers,
+        json={"new_password": "resetpassword99"},
+    )
+    assert rst_res.status_code == 200
+    assert client.post(
+        "/api/auth/login",
+        json={"username": "managedstudent", "password": "resetpassword99"},
+    ).status_code == 200
+
+    # Admin CSV report export
+    rep_res = client.get("/api/admin/export-report", headers=adm_headers)
+    assert rep_res.status_code == 200
+    assert "Student ID,Name,Username" in rep_res.text
+
+    # Admin deletes managed student
+    del_stu = client.delete(f"/api/admin/students/{student_id}", headers=adm_headers)
+    assert del_stu.status_code == 200
+

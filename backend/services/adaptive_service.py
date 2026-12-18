@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from .. import models
@@ -149,7 +150,7 @@ def record_flashcard_review(
 
 
 def get_weak_topics_summary(db: Session, user_id: int) -> List[Dict]:
-    """Return weak and attempted topics with mastery scores, missed question counts, and revision trends."""
+    """Return weak and attempted topics with mastery scores, missed question counts, and revision trends (batched queries)."""
     subjects = db.query(models.Subject).filter(models.Subject.user_id == user_id).all()
     subject_map = {s.id: s for s in subjects}
     subject_ids = list(subject_map.keys())
@@ -161,25 +162,42 @@ def get_weak_topics_summary(db: Session, user_id: int) -> List[Dict]:
         .filter(models.Topic.subject_id.in_(subject_ids))
         .all()
     )
+    if not topics:
+        return []
+
+    topic_ids = [t.id for t in topics]
+
+    # Batch query 1: missed question counts per topic_id
+    missed_counts: Dict[int, int] = dict(
+        db.query(models.Question.topic_id, func.count(models.Question.id))
+        .filter(
+            models.Question.topic_id.in_(topic_ids),
+            models.Question.incorrect_count > 0,
+        )
+        .group_by(models.Question.topic_id)
+        .all()
+    )
+
+    # Batch query 2: revision history grouped in memory by topic_id
+    all_revisions = (
+        db.query(models.RevisionHistory)
+        .filter(
+            models.RevisionHistory.user_id == user_id,
+            models.RevisionHistory.topic_id.in_(topic_ids),
+        )
+        .order_by(models.RevisionHistory.revised_at.asc())
+        .all()
+    )
+    revisions_by_topic: Dict[int, List[models.RevisionHistory]] = {}
+    for rev in all_revisions:
+        if rev.topic_id is not None:
+            revisions_by_topic.setdefault(rev.topic_id, []).append(rev)
 
     now = utcnow()
     results: List[Dict] = []
     for t in topics:
-        due_questions = (
-            db.query(models.Question)
-            .filter(
-                models.Question.topic_id == t.id,
-                models.Question.incorrect_count > 0,
-            )
-            .count()
-        )
-        # Compute recent trend from RevisionHistory
-        revisions = (
-            db.query(models.RevisionHistory)
-            .filter(models.RevisionHistory.user_id == user_id, models.RevisionHistory.topic_id == t.id)
-            .order_by(models.RevisionHistory.revised_at.asc())
-            .all()
-        )
+        due_questions = int(missed_counts.get(t.id, 0))
+        revisions = revisions_by_topic.get(t.id, [])
         improvement_delta = 0.0
         if len(revisions) >= 4:
             mid = len(revisions) // 2

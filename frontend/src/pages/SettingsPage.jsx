@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
-import { Settings, Key, CheckCircle2, Database, Sparkles, Sun, Moon, LogOut } from 'lucide-react'
-import { apiRequest } from '../api/client'
+import { Settings, Key, CheckCircle2, Database, Sparkles, Sun, Moon, LogOut, Lock, Eye, EyeOff } from 'lucide-react'
+import { apiRequest, setStoredToken } from '../api/client'
 
 export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme, onLogout, onNavigate }) {
   const [name, setName] = useState(user?.name || '')
@@ -11,6 +11,13 @@ export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme
   const [testingGemini, setTestingGemini] = useState(false)
   const [message, setMessage] = useState({ type: '', text: '' })
   const [saving, setSaving] = useState(false)
+
+  // Password change state
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showPasswords, setShowPasswords] = useState(false)
+  const [changingPassword, setChangingPassword] = useState(false)
 
   const handleSave = async (e) => {
     e.preventDefault()
@@ -37,6 +44,39 @@ export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme
       setMessage({ type: 'danger', text: err.message })
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleChangePassword = async (e) => {
+    e.preventDefault()
+    setMessage({ type: '', text: '' })
+    if (newPassword.length < 6) {
+      setMessage({ type: 'danger', text: 'New password must be at least 6 characters long.' })
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setMessage({ type: 'danger', text: 'New password and confirmation do not match.' })
+      return
+    }
+    setChangingPassword(true)
+    try {
+      const res = await apiRequest('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      })
+      if (res.token) setStoredToken(res.token)
+      if (res.user) onUserUpdated(res.user)
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setMessage({ type: 'success', text: 'Password updated successfully!' })
+    } catch (err) {
+      setMessage({ type: 'danger', text: err.message })
+    } finally {
+      setChangingPassword(false)
     }
   }
 
@@ -97,7 +137,7 @@ export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme
         <div className="card">
           <div className="card-header">
             <h3 className="card-title">
-              <Settings size={18} color="var(--primary)" /> Student Profile & Preferences
+              <Settings size={18} color="var(--primary)" /> Student Profile &amp; Preferences
             </h3>
           </div>
           <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
@@ -143,12 +183,59 @@ export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme
               </button>
             </div>
           </form>
+
+          <hr style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '20px 0' }} />
+
+          <div className="card-header" style={{ marginBottom: 12 }}>
+            <h4 className="card-title" style={{ fontSize: '0.98rem' }}>
+              <Lock size={16} color="var(--primary)" /> Change Account Password
+            </h4>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setShowPasswords((p) => !p)}
+            >
+              {showPasswords ? <EyeOff size={14} /> : <Eye size={14} />}
+              {showPasswords ? 'Hide' : 'Show'}
+            </button>
+          </div>
+          <form onSubmit={handleChangePassword} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <input
+              className="input"
+              type={showPasswords ? 'text' : 'password'}
+              placeholder="Current password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              required
+            />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <input
+                className="input"
+                type={showPasswords ? 'text' : 'password'}
+                placeholder="New password (min 6 chars)"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+              />
+              <input
+                className="input"
+                type={showPasswords ? 'text' : 'password'}
+                placeholder="Confirm new password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+              />
+            </div>
+            <button className="btn btn-secondary" type="submit" disabled={changingPassword}>
+              <Lock size={15} /> {changingPassword ? 'Updating Password...' : 'Update Password'}
+            </button>
+          </form>
         </div>
 
         <div className="card">
           <div className="card-header">
             <h3 className="card-title">
-              <Key size={18} color="var(--accent)" /> AI Connection, Sample Data & Analytics
+              <Key size={18} color="var(--accent)" /> AI Connection, Sample Data &amp; Analytics
             </h3>
           </div>
 
@@ -176,13 +263,13 @@ export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme
             </div>
 
             <div style={{ padding: 14, borderRadius: 10, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
-              <strong style={{ display: 'block', marginBottom: 6 }}>Sample Data & Demo Mode</strong>
+              <strong style={{ display: 'block', marginBottom: 6 }}>Sample Data &amp; Demo Mode</strong>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleLoadDemo(false)}>
                   <Sparkles size={14} /> Load Sample Multi-Subject Notes
                 </button>
                 <button type="button" className="btn btn-primary btn-sm" onClick={() => handleLoadDemo(true)}>
-                  <Database size={14} /> Load Demo Progress & Weak Topics
+                  <Database size={14} /> Load Demo Progress &amp; Weak Topics
                 </button>
               </div>
             </div>
@@ -190,7 +277,7 @@ export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme
             <div style={{ padding: 14, borderRadius: 10, background: 'var(--surface-alt)', border: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <strong>Power BI CSV Exports</strong>
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Download all 5 CSV datasets & README</div>
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Download all 5 CSV datasets &amp; README</div>
               </div>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('progress')}>
                 Open Exports
