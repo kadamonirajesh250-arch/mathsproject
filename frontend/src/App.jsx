@@ -4,15 +4,30 @@ import { apiRequest, getStoredToken, setStoredToken } from './api/client'
 import AuthScreen from './components/AuthScreen'
 import Sidebar, { NAV_ITEMS } from './components/Sidebar'
 
-const DashboardPage = lazy(() => import('./pages/DashboardPage'))
-const NotesLibraryPage = lazy(() => import('./pages/NotesLibraryPage'))
-const ConceptNotebookPage = lazy(() => import('./pages/ConceptNotebookPage'))
-const AskBuddyPage = lazy(() => import('./pages/AskBuddyPage'))
-const StudyPlannerPage = lazy(() => import('./pages/StudyPlannerPage'))
-const PracticeHubPage = lazy(() => import('./pages/PracticeHubPage'))
-const EducatorQuizPage = lazy(() => import('./pages/EducatorQuizPage'))
-const ProgressHubPage = lazy(() => import('./pages/ProgressHubPage'))
-const SettingsPage = lazy(() => import('./pages/SettingsPage'))
+function lazyWithRetry(importer) {
+  return lazy(() =>
+    importer().catch((err) => {
+      const key = 'studybuddy_chunk_reloaded'
+      if (!sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, '1')
+        window.location.reload()
+        return new Promise(() => {})
+      }
+      sessionStorage.removeItem(key)
+      throw err
+    })
+  )
+}
+
+const DashboardPage = lazyWithRetry(() => import('./pages/DashboardPage'))
+const NotesLibraryPage = lazyWithRetry(() => import('./pages/NotesLibraryPage'))
+const ConceptNotebookPage = lazyWithRetry(() => import('./pages/ConceptNotebookPage'))
+const AskBuddyPage = lazyWithRetry(() => import('./pages/AskBuddyPage'))
+const StudyPlannerPage = lazyWithRetry(() => import('./pages/StudyPlannerPage'))
+const PracticeHubPage = lazyWithRetry(() => import('./pages/PracticeHubPage'))
+const EducatorQuizPage = lazyWithRetry(() => import('./pages/EducatorQuizPage'))
+const ProgressHubPage = lazyWithRetry(() => import('./pages/ProgressHubPage'))
+const SettingsPage = lazyWithRetry(() => import('./pages/SettingsPage'))
 
 export default function App() {
   const [user, setUser] = useState(null)

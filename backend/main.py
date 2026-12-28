@@ -113,4 +113,7 @@ if FRONTEND_DIST.exists():
         dist_root = FRONTEND_DIST.resolve()
         if full_path and candidate.is_file() and str(candidate).startswith(str(dist_root)):
             return FileResponse(candidate)
-        return FileResponse(FRONTEND_DIST / "index.html")
+        return FileResponse(
+            FRONTEND_DIST / "index.html",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
