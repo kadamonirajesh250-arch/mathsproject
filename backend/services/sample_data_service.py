@@ -7,9 +7,11 @@ from typing import List, Tuple
 from sqlalchemy.orm import Session
 
 from .. import models
+from ..ai.gemini_client import GeminiService
 from ..database import UPLOADS_DIR
 from .adaptive_service import compute_revision_status, get_or_create_topic
 from .auth_service import ensure_default_subject
+from .planner_service import generate_study_tasks
 from .pdf_service import (
     build_text_pdf_bytes,
     extract_chapters_and_topics,
@@ -414,40 +416,328 @@ def load_sample_notes_for_user(db: Session, user_id: int) -> int:
 
 
 def seed_demo_analytics(db: Session, user_id: int) -> dict:
-    """Seed 20 multi-subject sample PDFs, quiz attempts, flashcards, concept notebook, and study sessions."""
+    """Seed 20 multi-subject sample PDFs, 5 previous quizzes with full Q&A reviews, flashcards, notebooks, study plan & chat."""
     load_sample_notes_for_user(db, user_id)
     now = datetime.now(timezone.utc)
 
     cs = _get_or_create_subject(db, user_id, "Computer Science", "#0284c7")
     bio = _get_or_create_subject(db, user_id, "Biology", "#16a34a")
     phys = _get_or_create_subject(db, user_id, "Physics", "#0d9488")
+    math = _get_or_create_subject(db, user_id, "Mathematics", "#4f46e5")
+    chem = _get_or_create_subject(db, user_id, "Chemistry", "#ea580c")
 
-    topic_stats = [
-        (cs.id, "A* Search", "Algorithms & Search", 5, 4, 1),
-        (cs.id, "Breadth-First Search (BFS)", "Algorithms & Search", 5, 4, 1),
-        (bio.id, "Calvin Cycle", "Cell Biology", 5, 2, 3),
-        (phys.id, "Carnot Efficiency", "Thermodynamics", 5, 1, 4),
-        (phys.id, "Entropy", "Thermodynamics", 4, 2, 2),
+    # Seed realistic previous quizzes (each with 3 real questions & full answers_json details for Review + Retake)
+    starter_quizzes = [
+        {
+            "subject_id": cs.id,
+            "module_name": "Algorithms & Search",
+            "topic_name": "A* Search, BFS & DFS",
+            "title": "Previous Quiz: Graph Search & A* Algorithms",
+            "difficulty": "Medium",
+            "days_ago": 5,
+            "time_spent": 165,
+            "questions": [
+                {
+                    "topic": "Breadth-First Search (BFS)",
+                    "type": "mcq",
+                    "text": "Which data structure does Breadth-First Search (BFS) use to explore vertices level by level?",
+                    "options": ["FIFO Queue", "LIFO Stack", "Binary Max-Heap", "Hash Set"],
+                    "correct": "FIFO Queue",
+                    "given": "FIFO Queue",
+                    "explanation": "BFS processes neighbors in first-in, first-out order using a queue.",
+                },
+                {
+                    "topic": "A* Search",
+                    "type": "mcq",
+                    "text": "In A* search f(n) = g(n) + h(n), when is h(n) called admissible?",
+                    "options": [
+                        "It never overestimates the true remaining cost to reach the goal",
+                        "It always equals zero at every node",
+                        "It is larger than g(n) at the root",
+                        "It uses negative edge weights",
+                    ],
+                    "correct": "It never overestimates the true remaining cost to reach the goal",
+                    "given": "It never overestimates the true remaining cost to reach the goal",
+                    "explanation": "An admissible heuristic ensures A* finds the optimal shortest path.",
+                },
+                {
+                    "topic": "Depth-First Search (DFS)",
+                    "type": "true_false",
+                    "text": "Depth-First Search guarantees the shortest path in weighted graphs.",
+                    "options": ["True", "False"],
+                    "correct": "False",
+                    "given": "True",
+                    "explanation": "DFS explores deeply first and does not account for edge weights or shortest paths.",
+                },
+            ],
+        },
+        {
+            "subject_id": phys.id,
+            "module_name": "Thermodynamics",
+            "topic_name": "Entropy & Carnot Efficiency",
+            "title": "Previous Quiz: Laws of Thermodynamics",
+            "difficulty": "Hard",
+            "days_ago": 4,
+            "time_spent": 210,
+            "questions": [
+                {
+                    "topic": "First Law of Thermodynamics",
+                    "type": "mcq",
+                    "text": "According to the First Law of Thermodynamics, internal energy change Delta U equals:",
+                    "options": ["Q - W", "Q * W", "W / Q", "T_C / T_H"],
+                    "correct": "Q - W",
+                    "given": "Q - W",
+                    "explanation": "Heat added Q minus work done by the system W equals internal energy change.",
+                },
+                {
+                    "topic": "Carnot Efficiency",
+                    "type": "mcq",
+                    "text": "What is the maximum theoretical efficiency of a Carnot heat engine between T_H and T_C?",
+                    "options": ["1 - (T_C / T_H)", "T_H / T_C", "Q + W", "1 + (T_C / T_H)"],
+                    "correct": "1 - (T_C / T_H)",
+                    "given": "T_H / T_C",
+                    "explanation": "Carnot efficiency equals 1 - (T_C / T_H) with Kelvin temperatures.",
+                },
+                {
+                    "topic": "Entropy",
+                    "type": "true_false",
+                    "text": "Total entropy of an isolated thermodynamic system can decrease spontaneously.",
+                    "options": ["True", "False"],
+                    "correct": "False",
+                    "given": "True",
+                    "explanation": "The Second Law states entropy of an isolated system never decreases.",
+                },
+            ],
+        },
+        {
+            "subject_id": bio.id,
+            "module_name": "Cell Biology",
+            "topic_name": "Photosynthesis & Calvin Cycle",
+            "title": "Previous Quiz: Cell Biology & Photosynthesis",
+            "difficulty": "Medium",
+            "days_ago": 3,
+            "time_spent": 145,
+            "questions": [
+                {
+                    "topic": "Photosynthesis",
+                    "type": "mcq",
+                    "text": "Which organelle carries out photosynthesis in plant cells?",
+                    "options": ["Chloroplast", "Mitochondrion", "Ribosome", "Golgi apparatus"],
+                    "correct": "Chloroplast",
+                    "given": "Chloroplast",
+                    "explanation": "Chloroplasts contain chlorophyll and thylakoid membranes for photosynthesis.",
+                },
+                {
+                    "topic": "Calvin Cycle",
+                    "type": "mcq",
+                    "text": "Where inside the chloroplast does the Calvin Cycle fix carbon dioxide?",
+                    "options": ["Stroma", "Cristae", "Nucleolus", "Cytoplasm"],
+                    "correct": "Stroma",
+                    "given": "Cristae",
+                    "explanation": "Light-independent Calvin Cycle reactions occur in the chloroplast stroma.",
+                },
+                {
+                    "topic": "Cellular Respiration",
+                    "type": "fill_blank",
+                    "text": "Cellular respiration breaks down glucose in mitochondria to synthesize ___.",
+                    "options": None,
+                    "correct": "ATP",
+                    "given": "NADPH",
+                    "explanation": "Mitochondrial respiration produces ATP energy currency for the cell.",
+                },
+            ],
+        },
+        {
+            "subject_id": math.id,
+            "module_name": "Linear Algebra",
+            "topic_name": "Eigenvalues & Matrix Rank",
+            "title": "Previous Quiz: Linear Algebra Mastery Check",
+            "difficulty": "Medium",
+            "days_ago": 2,
+            "time_spent": 130,
+            "questions": [
+                {
+                    "topic": "Eigenvalues",
+                    "type": "mcq",
+                    "text": "Eigenvalues of square matrix A are roots of which equation?",
+                    "options": ["det(A - lambda*I) = 0", "A + A^T = 0", "rank(A) = 0", "tr(A) = 1"],
+                    "correct": "det(A - lambda*I) = 0",
+                    "given": "det(A - lambda*I) = 0",
+                    "explanation": "The characteristic equation det(A - lambda*I) = 0 solves for eigenvalues.",
+                },
+                {
+                    "topic": "Matrix Rank",
+                    "type": "true_false",
+                    "text": "By the Rank-Nullity Theorem, rank(A) + nullity(A) equals the number of columns of A.",
+                    "options": ["True", "False"],
+                    "correct": "True",
+                    "given": "True",
+                    "explanation": "Dimension of column space plus null space equals total column count.",
+                },
+                {
+                    "topic": "Eigenvalues",
+                    "type": "mcq",
+                    "text": "If A*v = lambda*v with nonzero vector v, what is v called?",
+                    "options": ["Eigenvector", "Determinant", "Cofactor", "Pivot row"],
+                    "correct": "Eigenvector",
+                    "given": "Eigenvector",
+                    "explanation": "An eigenvector only scales by lambda under transformation A.",
+                },
+            ],
+        },
+        {
+            "subject_id": chem.id,
+            "module_name": "Physical Chemistry",
+            "topic_name": "Acids, Bases & Kinetics",
+            "title": "Previous Quiz: Chemical Bonding & Kinetics",
+            "difficulty": "Easy",
+            "days_ago": 1,
+            "time_spent": 115,
+            "questions": [
+                {
+                    "topic": "Chemical Bonding",
+                    "type": "mcq",
+                    "text": "Which type of chemical bond forms by sharing electron pairs between atoms?",
+                    "options": ["Covalent bond", "Ionic bond", "Hydrogen bridge", "Metallic lattice only"],
+                    "correct": "Covalent bond",
+                    "given": "Covalent bond",
+                    "explanation": "Covalent bonds share valence electron pairs between nonmetal atoms.",
+                },
+                {
+                    "topic": "Reaction Kinetics",
+                    "type": "true_false",
+                    "text": "A catalyst speeds up a reaction by lowering its activation energy.",
+                    "options": ["True", "False"],
+                    "correct": "True",
+                    "given": "True",
+                    "explanation": "Catalysts provide an alternative reaction pathway with lower activation energy.",
+                },
+                {
+                    "topic": "Acids & Bases",
+                    "type": "mcq",
+                    "text": "According to Bronsted-Lowry theory, an acid is a:",
+                    "options": ["Proton (H+) donor", "Proton acceptor", "Electron donor only", "Salt crystal"],
+                    "correct": "Proton (H+) donor",
+                    "given": "Proton acceptor",
+                    "explanation": "Bronsted-Lowry acids donate H+ ions whereas bases accept H+ ions.",
+                },
+            ],
+        },
     ]
 
-    for subj_id, name, mod, total, correct, incorrect in topic_stats:
-        topic = get_or_create_topic(db, subj_id, name, mod)
-        topic.total_attempts = total
-        topic.correct_attempts = correct
-        topic.incorrect_attempts = incorrect
-        topic.accuracy = round((correct / total) * 100.0, 1)
-        topic.revision_status = compute_revision_status(total, topic.accuracy)
-        topic.last_revised_at = now - timedelta(days=1)
-        topic.next_revision_at = now + timedelta(days=1 if topic.accuracy < 60 else 4)
+    existing_quiz_titles = {
+        q.title for q in db.query(models.Quiz).filter(models.Quiz.user_id == user_id).all()
+    }
+    for spec in starter_quizzes:
+        if spec["title"] in existing_quiz_titles:
+            continue
+        qz = models.Quiz(
+            user_id=user_id,
+            subject_id=spec["subject_id"],
+            module_name=spec["module_name"],
+            topic_name=spec["topic_name"],
+            title=spec["title"],
+            difficulty=spec["difficulty"],
+            question_count=len(spec["questions"]),
+            question_types_json=json.dumps(list({q["type"] for q in spec["questions"]})),
+            created_at=now - timedelta(days=spec["days_ago"]),
+        )
+        db.add(qz)
+        db.flush()
+
+        correct_cnt = 0
+        wrong_cnt = 0
+        details = []
+        for q_spec in spec["questions"]:
+            topic_obj = get_or_create_topic(db, spec["subject_id"], q_spec["topic"], spec["module_name"])
+            is_ok = q_spec["given"].strip().lower() == q_spec["correct"].strip().lower()
+            if is_ok:
+                correct_cnt += 1
+            else:
+                wrong_cnt += 1
+
+            q_row = models.Question(
+                quiz_id=qz.id,
+                topic_id=topic_obj.id,
+                topic_name=topic_obj.name,
+                question_type=q_spec["type"],
+                difficulty=spec["difficulty"],
+                question_text=q_spec["text"],
+                options_json=json.dumps(q_spec["options"]) if q_spec["options"] is not None else "[]",
+                correct_answer=q_spec["correct"],
+                explanation=q_spec["explanation"],
+                attempts=1,
+                correct_count=1 if is_ok else 0,
+                incorrect_count=0 if is_ok else 1,
+                last_revised_at=now - timedelta(days=spec["days_ago"]),
+                next_revision_at=now + timedelta(hours=1 if not is_ok else 48),
+            )
+            db.add(q_row)
+            db.flush()
+
+            topic_obj.total_attempts += 1
+            if is_ok:
+                topic_obj.correct_attempts += 1
+            else:
+                topic_obj.incorrect_attempts += 1
+            topic_obj.accuracy = round((topic_obj.correct_attempts / topic_obj.total_attempts) * 100.0, 1)
+            topic_obj.revision_status = compute_revision_status(topic_obj.total_attempts, topic_obj.accuracy)
+            topic_obj.last_revised_at = now - timedelta(days=spec["days_ago"])
+            topic_obj.next_revision_at = now + timedelta(days=1 if topic_obj.accuracy < 65 else 4)
+
+            db.add(
+                models.RevisionHistory(
+                    user_id=user_id,
+                    topic_id=topic_obj.id,
+                    item_type="question",
+                    item_id=q_row.id,
+                    rating="Correct" if is_ok else "Incorrect",
+                    is_correct=is_ok,
+                    interval_days=1 if not is_ok else 3,
+                    revised_at=now - timedelta(days=spec["days_ago"]),
+                    next_revision_at=q_row.next_revision_at,
+                )
+            )
+
+            details.append({
+                "id": q_row.id,
+                "topic_name": topic_obj.name,
+                "question_type": q_row.question_type,
+                "difficulty": q_row.difficulty,
+                "question_text": q_row.question_text,
+                "options": q_spec["options"] or [],
+                "correct_answer": q_row.correct_answer,
+                "explanation": q_row.explanation,
+                "user_answer": q_spec["given"],
+                "is_correct": is_ok,
+            })
+
+        total_q = len(spec["questions"])
+        score_pct = round((correct_cnt / total_q) * 100.0, 1)
+        db.add(
+            models.QuizResult(
+                quiz_id=qz.id,
+                user_id=user_id,
+                subject_id=spec["subject_id"],
+                score_percent=score_pct,
+                correct_answers=correct_cnt,
+                wrong_answers=wrong_cnt,
+                total_questions=total_q,
+                answers_json=json.dumps(details),
+                time_spent_seconds=spec["time_spent"],
+                completed_at=now - timedelta(days=spec["days_ago"]),
+            )
+        )
 
     existing_sessions = db.query(models.StudySession).filter(models.StudySession.user_id == user_id).count()
-    if existing_sessions < 3:
+    if existing_sessions < 4:
         activities = [
-            (cs.id, "reading", 45, 5, "Reviewed Graph Search & A* notes"),
+            (cs.id, "reading", 45, 5, "Reviewed Graph Search & A* PDF notes"),
             (bio.id, "summary", 30, 4, "Summarized Photosynthesis & Cellular Respiration"),
-            (cs.id, "quiz", 25, 3, "Completed Algorithms practice quiz"),
+            (cs.id, "quiz", 25, 3, "Completed Graph Search & A* previous quiz"),
             (phys.id, "flashcards", 20, 2, "Reviewed Thermodynamics flashcards"),
-            (phys.id, "assistant", 30, 1, "Asked Study Buddy about Carnot Efficiency"),
+            (math.id, "notebook", 35, 1, "Studied Linear Algebra Concept Notebook"),
+            (chem.id, "quiz", 20, 0, "Completed Chemical Bonding & Kinetics check"),
         ]
         for subj_id, act, mins, days_ago, note in activities:
             db.add(
@@ -462,64 +752,15 @@ def seed_demo_analytics(db: Session, user_id: int) -> dict:
                 )
             )
 
-    existing_results = db.query(models.QuizResult).filter(models.QuizResult.user_id == user_id).count()
-    if existing_results == 0:
-        samples = [
-            (cs.id, "Graph Search & A* Quiz", "Algorithms & Search", "A* Search", 80.0, 4, 1, 5, 3),
-            (phys.id, "Thermodynamics Check", "Thermodynamics", "Carnot Efficiency", 20.0, 1, 4, 5, 2),
-            (bio.id, "Cell Biology Quiz", "Cell Biology", "Calvin Cycle", 40.0, 2, 3, 5, 1),
-        ]
-        for subj_id, title, mod, topic_n, score, corr, wrong, tot, days_ago in samples:
-            quiz = models.Quiz(
-                user_id=user_id,
-                subject_id=subj_id,
-                module_name=mod,
-                topic_name=topic_n,
-                title=title,
-                difficulty="Medium",
-                question_count=tot,
-                question_types_json='["mcq"]',
-            )
-            db.add(quiz)
-            db.flush()
-            q = models.Question(
-                quiz_id=quiz.id,
-                topic_id=get_or_create_topic(db, subj_id, topic_n, mod).id,
-                topic_name=topic_n,
-                question_type="mcq",
-                difficulty="Medium",
-                question_text=f"Practice question on {topic_n}",
-                options_json='["Option A", "Option B", "Option C", "Option D"]',
-                correct_answer="Option A",
-                explanation=f"Core concept review for {topic_n}.",
-                attempts=1,
-                correct_count=1 if score >= 60 else 0,
-                incorrect_count=0 if score >= 60 else 1,
-                next_revision_at=now + timedelta(hours=1 if score < 60 else 48),
-            )
-            db.add(q)
-            db.flush()
-            db.add(
-                models.QuizResult(
-                    quiz_id=quiz.id,
-                    user_id=user_id,
-                    subject_id=subj_id,
-                    score_percent=score,
-                    correct_answers=corr,
-                    wrong_answers=wrong,
-                    total_questions=tot,
-                    answers_json=json.dumps([]),
-                    time_spent_seconds=300,
-                    completed_at=now - timedelta(days=days_ago),
-                )
-            )
-
     existing_cards = db.query(models.Flashcard).filter(models.Flashcard.user_id == user_id).count()
-    if existing_cards == 0:
+    if existing_cards < 4:
         starter_cards = [
             (cs.id, "Algorithms & Search", "A* Search", "What is the evaluation function in A* Search?", "f(n) = g(n) + h(n), combining path cost g(n) and admissible heuristic h(n).", "Medium", False),
             (bio.id, "Cell Biology", "Calvin Cycle", "Where in the chloroplast does the Calvin Cycle occur?", "In the stroma, fixing CO2 into glucose using ATP and NADPH.", "Medium", True),
             (phys.id, "Thermodynamics", "Carnot Efficiency", "What is the formula for maximum Carnot efficiency?", "1 - (T_C / T_H), where temperatures are measured in Kelvin.", "Hard", True),
+            (math.id, "Linear Algebra", "Eigenvalues", "How are eigenvalues of matrix A calculated?", "By solving the characteristic equation det(A - lambda*I) = 0.", "Medium", False),
+            (chem.id, "Physical Chemistry", "Reaction Kinetics", "How does a catalyst accelerate a chemical reaction?", "It lowers the activation energy barrier without being consumed.", "Easy", True),
+            (cs.id, "Operating Systems", "Deadlocks", "Name the four Coffman conditions for deadlock.", "Mutual exclusion, hold and wait, no preemption, and circular wait.", "Hard", False),
         ]
         for subj_id, mod, topic_n, front, back, diff, fav in starter_cards:
             t = get_or_create_topic(db, subj_id, topic_n, mod)
@@ -533,39 +774,125 @@ def seed_demo_analytics(db: Session, user_id: int) -> dict:
                     front=front,
                     back=back,
                     difficulty=diff,
+                    ease_rating="Difficult" if fav else "Medium",
                     is_favorite=fav,
                 )
             )
 
     existing_notebooks = db.query(models.ConceptNotebook).filter(models.ConceptNotebook.user_id == user_id).count()
     if existing_notebooks == 0:
-        starter_prefs = {
-            "real_world_examples": 4,
-            "theory_depth": 3,
-            "simplicity_level": "simple",
-            "learning_style": "analogies",
-            "custom_instruction": "Show clear everyday examples alongside key principles.",
-        }
-        sections = GeminiService()._build_local_notebook(
-            topic="Laws of Thermodynamics & Heat Engines",
-            subject_name="Physics",
-            source_text="First Law of Thermodynamics: Energy cannot be created or destroyed, only transformed. Carnot Efficiency: 1 - (T_C / T_H).",
-            preferences=starter_prefs,
+        starter_nbs = [
+            (
+                phys.id,
+                "Thermodynamics — Starter Concept Notebook",
+                "Laws of Thermodynamics & Heat Engines",
+                "First Law of Thermodynamics: Energy cannot be created or destroyed, only transformed. Carnot Efficiency: 1 - (T_C / T_H).",
+                4,
+                3,
+            ),
+            (
+                math.id,
+                "Bayes Theorem — Intuition & Real-World Notebook",
+                "Bayes Theorem & Conditional Probability",
+                "Bayes Theorem updates prior beliefs using observed likelihoods: P(A|B) = P(B|A)*P(A) / P(B).",
+                5,
+                2,
+            ),
+        ]
+        for subj_id, nb_title, nb_topic, nb_src, ex_lvl, th_lvl in starter_nbs:
+            starter_prefs = {
+                "real_world_examples": ex_lvl,
+                "theory_depth": th_lvl,
+                "simplicity_level": "simple",
+                "learning_style": "analogies",
+                "custom_instruction": "Show clear everyday examples alongside key principles.",
+            }
+            sections = GeminiService()._build_local_notebook(
+                topic=nb_topic,
+                subject_name="Physics" if subj_id == phys.id else "Mathematics",
+                source_text=nb_src,
+                preferences=starter_prefs,
+            )
+            db.add(
+                models.ConceptNotebook(
+                    user_id=user_id,
+                    subject_id=subj_id,
+                    title=nb_title,
+                    topic=nb_topic,
+                    preferences_json=json.dumps(starter_prefs),
+                    sections_json=json.dumps(sections),
+                    refinements_json=json.dumps([]),
+                    ai_provider="local-fallback",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+
+    existing_plans = db.query(models.StudyPlan).filter(models.StudyPlan.user_id == user_id).count()
+    if existing_plans == 0:
+        exam_dt = (now + timedelta(days=14)).strftime("%Y-%m-%d")
+        tasks = generate_study_tasks(
+            exam_date_str=exam_dt,
+            subjects_or_modules=["Physics", "Biology", "Computer Science", "Mathematics"],
+            topics=[
+                {"topic": "Carnot Efficiency", "module": "Physics", "priority": "High"},
+                {"topic": "Calvin Cycle", "module": "Biology", "priority": "High"},
+                {"topic": "A* Search", "module": "Computer Science", "priority": "Medium"},
+                {"topic": "Eigenvalues", "module": "Mathematics", "priority": "Medium"},
+            ],
+            daily_hours=2.5,
+            preferences={"session_minutes": 45, "preferred_time": "Evening (6:00 PM)", "reminders": True},
+            weak_topic_names={"Carnot Efficiency", "Calvin Cycle"},
         )
+        if tasks:
+            tasks[0]["status"] = "completed"
+            tasks[0]["completed_at"] = (now - timedelta(days=1)).isoformat()
         db.add(
-            models.ConceptNotebook(
+            models.StudyPlan(
                 user_id=user_id,
                 subject_id=phys.id,
-                title="Thermodynamics — Starter Concept Notebook",
-                topic="Laws of Thermodynamics & Heat Engines",
-                preferences_json=json.dumps(starter_prefs),
-                sections_json=json.dumps(sections),
-                refinements_json=json.dumps([]),
-                ai_provider="local-fallback",
-                created_at=now,
-                updated_at=now,
+                title="Multi-Subject Starter Revision Plan",
+                exam_date=exam_dt,
+                daily_hours=2.5,
+                subjects_json=json.dumps(["Physics", "Biology", "Computer Science", "Mathematics"]),
+                preferences_json=json.dumps({"session_minutes": 45, "preferred_time": "Evening (6:00 PM)", "reminders": True}),
+                tasks_json=json.dumps(tasks),
+            )
+        )
+
+    existing_msgs = db.query(models.ChatMessage).filter(models.ChatMessage.user_id == user_id).count()
+    if existing_msgs == 0:
+        db.add(
+            models.ChatMessage(
+                user_id=user_id,
+                session_id="default",
+                role="user",
+                mode="simple",
+                message="What is Entropy in simple words?",
+                sources_json="[]",
+                beyond_notes=False,
+                created_at=now - timedelta(days=1),
+            )
+        )
+        db.add(
+            models.ChatMessage(
+                user_id=user_id,
+                session_id="default",
+                role="assistant",
+                mode="simple",
+                message="From your stored PDF **Laws of Thermodynamics & Heat Engines**: Entropy measures microscopic disorder and how spread out thermal energy is in a system. By the Second Law of Thermodynamics, total entropy of an isolated system never decreases.",
+                sources_json=json.dumps([
+                    {
+                        "document_title": "Laws of Thermodynamics & Heat Engines",
+                        "module_name": "Thermodynamics",
+                        "section": "Second Law & Entropy",
+                        "snippet": "Entropy measures microscopic disorder and energy dispersal across accessible microstates.",
+                    }
+                ]),
+                beyond_notes=False,
+                created_at=now - timedelta(days=1),
             )
         )
 
     db.commit()
-    return {"status": "ok", "message": "20 uploaded PDF study documents and demo analytics loaded."}
+    return {"status": "ok", "message": "20 uploaded PDFs, previous quizzes, flashcards, concept notebooks, and study plan loaded."}

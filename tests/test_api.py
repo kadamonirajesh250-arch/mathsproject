@@ -55,6 +55,15 @@ def test_no_hardcoded_10_ai_modules_on_register(client, auth_headers):
     assert len(data["subjects"]) >= 8
     assert any(s["name"] == "General" for s in data["subjects"])
 
+    # Also verify pre-loaded previous quizzes (with full Q&A review), flashcards, concept notebooks, and study plan
+    hist = client.get("/api/quiz/list", headers=auth_headers).json()["history"]
+    assert len(hist) >= 5
+    first_detail = client.get(f"/api/quiz/results/{hist[0]['result_id']}", headers=auth_headers).json()["result"]
+    assert len(first_detail["details"]) == 3
+    assert len(client.get("/api/flashcards", headers=auth_headers).json()["flashcards"]) >= 6
+    assert len(client.get("/api/notebooks", headers=auth_headers).json()["notebooks"]) >= 2
+    assert len(client.get("/api/planner/plans", headers=auth_headers).json()["plans"]) >= 1
+
 
 def test_store_five_named_documents_rename_and_empty_pdf_rejection(client, auth_headers):
     sample_docs = [

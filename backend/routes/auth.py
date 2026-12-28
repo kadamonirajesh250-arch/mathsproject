@@ -118,7 +118,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     db.refresh(user)
 
     ensure_default_subject(db, user.id)
-    load_sample_notes_for_user(db, user.id)
+    seed_demo_analytics(db, user.id)
     return {"token": token, "user": _user_payload(user)}
 
 
@@ -144,7 +144,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(user)
     ensure_default_subject(db, user.id)
-    load_sample_notes_for_user(db, user.id)
+    seed_demo_analytics(db, user.id)
     return {"token": token, "user": _user_payload(user)}
 
 

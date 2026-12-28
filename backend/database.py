@@ -78,7 +78,7 @@ def init_db():
     """Create all tables, run safe migrations, and ensure default subjects exist."""
     from . import models  # noqa: F401
     from .services.auth_service import ensure_default_subject
-    from .services.sample_data_service import load_sample_notes_for_user
+    from .services.sample_data_service import seed_demo_analytics
 
     Base.metadata.create_all(bind=engine)
     # Safe migrations for existing SQLite databases
@@ -135,6 +135,6 @@ def init_db():
 
         for usr in db.query(models.User).all():
             ensure_default_subject(db, usr.id)
-            load_sample_notes_for_user(db, usr.id)
+            seed_demo_analytics(db, usr.id)
     finally:
         db.close()
