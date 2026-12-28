@@ -53,6 +53,7 @@ def create_session_token(
     name: Optional[str] = None,
     email: Optional[str] = None,
     expires_at: Optional[datetime] = None,
+    role: str = "student",
 ) -> str:
     if user_id is None or not username:
         return secrets.token_urlsafe(32)
@@ -62,6 +63,7 @@ def create_session_token(
         "uname": username,
         "name": name or username,
         "email": email or "",
+        "role": role or "student",
         "exp": exp_ts,
         "jti": secrets.token_hex(8),
     }

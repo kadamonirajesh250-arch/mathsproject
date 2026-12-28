@@ -85,26 +85,31 @@ export default function DashboardPage({ onNavigate, onPracticeWeakTopics }) {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
             <div>
               <h3 className="card-title" style={{ marginBottom: 4 }}>
-                <Sparkles size={18} color="var(--primary)" /> {kpis.total_documents} Uploaded PDFs Ready — Try a Quiz or Load Demo Progress
+                <Sparkles size={18} color="var(--primary)" />{' '}
+                {kpis.total_documents === 0
+                  ? 'Fresh Study Workspace — Upload PDFs or Start Creating Notes'
+                  : `${kpis.total_documents} Uploaded PDFs Ready — Try a Quiz or Load Demo Progress`}
               </h3>
               <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: 0 }}>
-                Your library includes {kpis.total_documents} multi-subject PDF documents. Load a starter Concept Notebook, flashcards &amp; demo analytics in one click, or start practicing right away.
+                {kpis.total_documents === 0
+                  ? 'All stats start at 0 for new students. Upload your own PDFs/notes, search Google PDF links, or optionally load starter multi-subject sample data.'
+                  : `Your library includes ${kpis.total_documents} multi-subject PDF documents. Load demo analytics or start practicing right away.`}
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={handleLoadStarterWorkspace}
-                disabled={loadingStarter}
-              >
-                <Sparkles size={14} /> {loadingStarter ? 'Loading Demo...' : 'Load Demo Analytics & Notebook'}
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate('notes')}>
+                Upload PDF / Notes
               </button>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('notebook')}>
                 Open Concept Notebook
               </button>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('notes')}>
-                View Uploaded PDFs
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleLoadStarterWorkspace}
+                disabled={loadingStarter}
+              >
+                <Sparkles size={14} /> {loadingStarter ? 'Loading Sample Data...' : 'Load Sample Data'}
               </button>
             </div>
           </div>

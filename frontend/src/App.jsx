@@ -19,6 +19,7 @@ function lazyWithRetry(importer) {
   )
 }
 
+const AdminPage = lazyWithRetry(() => import('./pages/AdminPage'))
 const DashboardPage = lazyWithRetry(() => import('./pages/DashboardPage'))
 const NotesLibraryPage = lazyWithRetry(() => import('./pages/NotesLibraryPage'))
 const ConceptNotebookPage = lazyWithRetry(() => import('./pages/ConceptNotebookPage'))
@@ -85,6 +86,9 @@ export default function App() {
         if (cancelled) return
         setUser(res.user)
         setStoredUser(res.user)
+        if (res.user?.role === 'admin') {
+          setActiveTab('admin')
+        }
         if (res.user?.preferred_theme) {
           setTheme(res.user.preferred_theme)
         }
@@ -102,6 +106,7 @@ export default function App() {
         const cachedUser = getStoredUser()
         if (cachedUser) {
           setUser(cachedUser)
+          if (cachedUser.role === 'admin') setActiveTab('admin')
           if (cachedUser.preferred_theme) setTheme(cachedUser.preferred_theme)
         }
       })
@@ -195,7 +200,7 @@ export default function App() {
           setAuthNotice('')
           setUser(u)
           setStoredUser(u)
-          setActiveTab('dashboard')
+          setActiveTab(u?.role === 'admin' ? 'admin' : 'dashboard')
           if (u?.preferred_theme) setTheme(u.preferred_theme)
         }}
       />
@@ -246,6 +251,7 @@ export default function App() {
 
         <div className="page-content page-fade" key={activeTab}>
           <Suspense fallback={<div className="card">Loading workspace...</div>}>
+            {activeTab === 'admin' && user.role === 'admin' && <AdminPage />}
             {activeTab === 'dashboard' && (
               <DashboardPage
                 onNavigate={navigateTo}

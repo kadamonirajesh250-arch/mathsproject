@@ -82,8 +82,7 @@ def get_db():
 def init_db():
     """Create all tables, run safe migrations, and ensure default subjects exist."""
     from . import models  # noqa: F401
-    from .services.auth_service import ensure_default_subject
-    from .services.sample_data_service import seed_demo_analytics
+    from .services.auth_service import ensure_default_subject, hash_password
 
     Base.metadata.create_all(bind=engine)
     # Safe migrations for existing SQLite databases
@@ -102,12 +101,28 @@ def init_db():
 
     db = SessionLocal()
     try:
-        # Remove any legacy admin accounts; normalize roles to 'student'
-        for adm in db.query(models.User).filter(models.User.role == "admin").all():
-            db.delete(adm)
+        # Normalize legacy learner/educator roles to 'student' while preserving 'admin'
         db.query(models.User).filter(models.User.role.in_(["learner", "educator"])).update(
             {"role": "student"}, synchronize_session=False
         )
+
+        # Ensure default Admin account exists (password can be overridden via DEFAULT_ADMIN_PASSWORD)
+        admin_user = db.query(models.User).filter(models.User.username == "admin").first()
+        if not admin_user:
+            admin_pw = os.getenv("DEFAULT_ADMIN_PASSWORD", "admin123")
+            admin_user = models.User(
+                username="admin",
+                name="StudyBuddy Admin",
+                email="admin@studybuddy.local",
+                role="admin",
+                is_active=True,
+                password_hash=hash_password(admin_pw),
+                daily_study_goal_hours=2.0,
+                preferred_theme="light",
+            )
+            db.add(admin_user)
+        elif admin_user.role != "admin":
+            admin_user.role = "admin"
 
         # Remove legacy 10-module auto-seeded sample documents & core-syllabus AI topics
         samples_prefix = str(SAMPLES_DIR.resolve())
@@ -140,6 +155,5 @@ def init_db():
 
         for usr in db.query(models.User).all():
             ensure_default_subject(db, usr.id)
-            seed_demo_analytics(db, usr.id)
     finally:
         db.close()

@@ -10,7 +10,6 @@ from .. import models
 from ..ai.gemini_client import GeminiService
 from ..database import IS_PERSISTENT_DB, get_db
 from ..services.auth_service import ensure_default_subject, verify_signed_session_token
-from ..services.sample_data_service import seed_demo_analytics
 
 _REVOKED_TOKENS: set[str] = set()
 
@@ -104,11 +103,12 @@ def get_current_user(
                 return existing_user
 
             # Materialize user in ephemeral serverless container so requests succeed across cold containers
+            token_role = "admin" if claims.get("role") == "admin" else "student"
             new_user = models.User(
                 username=uname,
                 name=str(claims.get("name") or uname),
                 email=str(claims.get("email") or f"{uname}@studybuddy.local"),
-                role="student",
+                role=token_role,
                 is_active=True,
                 password_hash="__ephemeral__",
                 session_token=raw_token,
@@ -128,7 +128,6 @@ def get_current_user(
                 raise
             try:
                 ensure_default_subject(db, new_user.id)
-                seed_demo_analytics(db, new_user.id)
             except Exception:
                 db.rollback()
             return new_user
@@ -137,6 +136,16 @@ def get_current_user(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid or expired session token. Please sign in again.",
     )
+
+
+def get_admin_user(user: models.User = Depends(get_current_user)) -> models.User:
+    """Restrict route access to authenticated administrator accounts."""
+    if getattr(user, "role", "student") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges required.",
+        )
+    return user
 
 
 def get_gemini_for_user(user: models.User) -> GeminiService:

@@ -43,26 +43,45 @@ def test_health_and_auth_guard(client):
     assert client.get("/api/auth/me").status_code == 401
 
 
-def test_no_hardcoded_10_ai_modules_on_register(client, auth_headers):
+def test_new_student_starts_at_all_zeros_and_optional_samples(client, auth_headers):
     res = client.get("/api/notes/syllabus", headers=auth_headers)
     assert res.status_code == 200
     data = res.json()
-    # Should NOT auto-seed 10 hardcoded AI modules, and SHOULD pre-load 20 versatile multi-subject PDF documents
-    module_names = [s.get("module", "") for s in data["syllabus"]]
-    assert not any(m.startswith("Module X") for m in module_names)
-    assert len(data["documents"]) == 20
-    assert all(d["file_type"] == "pdf" for d in data["documents"])
-    assert len(data["subjects"]) >= 8
+    # Should NOT auto-seed 10 AI modules or demo documents: brand new students start cleanly at 0
+    assert data["documents"] == []
     assert any(s["name"] == "General" for s in data["subjects"])
 
-    # Also verify pre-loaded previous quizzes (with full Q&A review), flashcards, concept notebooks, and study plan
-    hist = client.get("/api/quiz/list", headers=auth_headers).json()["history"]
-    assert len(hist) >= 5
-    first_detail = client.get(f"/api/quiz/results/{hist[0]['result_id']}", headers=auth_headers).json()["result"]
-    assert len(first_detail["details"]) == 3
-    assert len(client.get("/api/flashcards", headers=auth_headers).json()["flashcards"]) >= 6
-    assert len(client.get("/api/notebooks", headers=auth_headers).json()["notebooks"]) >= 2
-    assert len(client.get("/api/planner/plans", headers=auth_headers).json()["plans"]) >= 1
+    dash = client.get("/api/analytics/dashboard", headers=auth_headers)
+    assert dash.status_code == 200
+    kpis = dash.json()["kpis"]
+    assert kpis["total_documents"] == 0
+    assert kpis["topics_studied"] == 0
+    assert kpis["quizzes_attempted"] == 0
+    assert kpis["average_quiz_score"] == 0.0
+    assert kpis["total_study_hours"] == 0.0
+    assert kpis["learning_streak"] == 0
+
+    assert client.get("/api/quiz/list", headers=auth_headers).json()["history"] == []
+    assert client.get("/api/flashcards", headers=auth_headers).json()["flashcards"] == []
+    assert client.get("/api/notebooks", headers=auth_headers).json()["notebooks"] == []
+    assert client.get("/api/planner/plans", headers=auth_headers).json()["plans"] == []
+
+    # Optional starter sample loader remains available when requested explicitly
+    opt_reg = client.post(
+        "/api/auth/register",
+        json={
+            "username": "starter_opt",
+            "name": "Starter Optional",
+            "email": "starter_opt@studybuddy.local",
+            "password": "password123",
+        },
+    )
+    assert opt_reg.status_code == 200
+    opt_hdr = {"Authorization": f"Bearer {opt_reg.json()['token']}"}
+    sample_res = client.post("/api/auth/load-samples?include_demo_analytics=true", headers=opt_hdr)
+    assert sample_res.status_code == 200
+    assert len(client.get("/api/notes/documents", headers=opt_hdr).json()["documents"]) == 20
+    assert len(client.get("/api/quiz/list", headers=opt_hdr).json()["history"]) >= 5
 
 
 def test_store_five_named_documents_rename_and_empty_pdf_rejection(client, auth_headers):
@@ -379,7 +398,7 @@ def test_study_planner_and_power_bi_exports(client, auth_headers):
         assert len(dl.text) > 10
 
 
-def test_gemini_settings_and_admin_removed(client, auth_headers):
+def test_gemini_settings_and_admin_portal(client, auth_headers):
     # Test Gemini connection without key reports offline mode cleanly
     test_res = client.post("/api/auth/test-gemini", headers=auth_headers)
     assert test_res.status_code == 200
@@ -402,10 +421,86 @@ def test_gemini_settings_and_admin_removed(client, auth_headers):
     assert clear_res.status_code == 200
     assert clear_res.json()["user"]["has_custom_gemini_key"] is False
 
-    # Admin and demo-login endpoints should be removed
-    assert client.get("/api/admin/overview", headers=auth_headers).status_code in {404, 405}
-    assert client.post("/api/auth/admin-login").status_code in {404, 405}
-    assert client.post("/api/auth/demo-login").status_code in {404, 405}
+    # Students cannot access admin routes (403 Forbidden)
+    assert client.get("/api/admin/overview", headers=auth_headers).status_code == 403
+
+    # Admin login succeeds and sees newly created students
+    admin_login = client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": os.getenv("DEFAULT_ADMIN_PASSWORD", "admin123")},
+    )
+    assert admin_login.status_code == 200
+    assert admin_login.json()["user"]["role"] == "admin"
+    admin_hdr = {"Authorization": f"Bearer {admin_login.json()['token']}"}
+
+    # Register a fresh student and confirm it appears in Admin Dashboard starting at all zeros
+    fresh_reg = client.post(
+        "/api/auth/register",
+        json={
+            "username": "zero_student",
+            "name": "Zero Student",
+            "email": "zero@studybuddy.local",
+            "password": "password123",
+        },
+    )
+    assert fresh_reg.status_code == 200
+    fresh_hdr = {"Authorization": f"Bearer {fresh_reg.json()['token']}"}
+
+    ov_res = client.get("/api/admin/overview", headers=admin_hdr)
+    assert ov_res.status_code == 200
+    students = ov_res.json()["students"]
+    zero_entry = next((s for s in students if s["username"] == "zero_student"), None)
+    assert zero_entry is not None
+    assert zero_entry["documents_count"] == 0
+    assert zero_entry["quizzes_attempted"] == 0
+    assert zero_entry["average_score"] == 0.0
+    assert zero_entry["total_study_hours"] == 0.0
+
+    # Admin can create a student directly starting at 0, inspect, upload PDF, toggle status, export, and delete
+    add_st = client.post(
+        "/api/admin/students",
+        headers=admin_hdr,
+        json={
+            "username": "admin_added_st",
+            "name": "Admin Added Student",
+            "email": "added@studybuddy.local",
+            "password": "password123",
+        },
+    )
+    assert add_st.status_code == 200
+    added_id = add_st.json()["student"]["id"]
+    assert add_st.json()["student"]["documents_count"] == 0
+
+    pdf_bytes = build_text_pdf_bytes(
+        "Admin Handout",
+        [("Thermodynamics", ["Heat flows from hot to cold bodies spontaneously."])],
+    )
+    up_res = client.post(
+        "/api/admin/upload-note-pdf",
+        headers=admin_hdr,
+        files={"file": ("handout.pdf", pdf_bytes, "application/pdf")},
+        data={"title": "Admin Handout PDF", "subject_name": "Physics", "target_student_id": str(added_id)},
+    )
+    assert up_res.status_code == 200
+    assert up_res.json()["students_updated"] == 1
+
+    detail_res = client.get(f"/api/admin/students/{added_id}", headers=admin_hdr)
+    assert detail_res.status_code == 200
+    assert detail_res.json()["student"]["documents_count"] == 1
+
+    # Suspend & reactivate student
+    assert client.patch(f"/api/admin/students/{added_id}/status", headers=admin_hdr, json={"is_active": False}).status_code == 200
+    assert client.patch(f"/api/admin/students/{added_id}/status", headers=admin_hdr, json={"is_active": True}).status_code == 200
+
+    # Export CSV report
+    csv_res = client.get("/api/admin/export-report", headers=admin_hdr)
+    assert csv_res.status_code == 200
+    assert "zero_student" in csv_res.text
+
+    # Cleanup test students added in this test
+    assert client.delete(f"/api/admin/students/{added_id}", headers=admin_hdr).status_code == 200
+    assert client.delete(f"/api/admin/students/{zero_entry['id']}", headers=admin_hdr).status_code == 200
+    assert client.get("/api/auth/me", headers=fresh_hdr).status_code == 401
 
 
 def test_security_headers_sanitization_and_password_change(client, auth_headers):

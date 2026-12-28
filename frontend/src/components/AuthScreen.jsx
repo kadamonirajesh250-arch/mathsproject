@@ -3,13 +3,14 @@ import {
   GraduationCap,
   LogIn,
   UserPlus,
+  ShieldCheck,
   Eye,
   EyeOff,
 } from 'lucide-react'
 import { apiRequest, setStoredToken } from '../api/client'
 
 export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
-  const [mode, setMode] = useState('login') // login | register
+  const [mode, setMode] = useState('login') // login | register | admin
   const [username, setUsername] = useState('')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -18,6 +19,8 @@ export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState(initialNotice)
+
+  const isAdminMode = mode === 'admin'
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -38,6 +41,10 @@ export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
         method: 'POST',
         body: JSON.stringify(body),
       })
+      if (isAdminMode && data.user?.role !== 'admin') {
+        setError('Access denied: Administrator account required.')
+        return
+      }
       setStoredToken(data.token)
       onAuthenticated(data.user)
     } catch (err) {
@@ -52,12 +59,14 @@ export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
       <div className="auth-card">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
           <div className="brand-icon">
-            <GraduationCap size={22} />
+            {isAdminMode ? <ShieldCheck size={22} /> : <GraduationCap size={22} />}
           </div>
           <div>
-            <h1 style={{ fontSize: '1.4rem' }}>StudyBuddy</h1>
+            <h1 style={{ fontSize: '1.4rem' }}>{isAdminMode ? 'StudyBuddy Admin' : 'StudyBuddy'}</h1>
             <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)', display: 'block', lineHeight: 1.3 }}>
-              Smart Student Learning and Academic Management System
+              {isAdminMode
+                ? 'Administrator & Student Management Portal'
+                : 'Smart Student Learning and Academic Management System'}
             </span>
           </div>
         </div>
@@ -77,6 +86,14 @@ export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
           >
             Create Account
           </button>
+          <button
+            type="button"
+            className={`tab-btn ${mode === 'admin' ? 'active' : ''}`}
+            onClick={() => { setMode('admin'); setError(''); setNotice('') }}
+          >
+            <ShieldCheck size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+            Admin Login
+          </button>
         </div>
 
         {notice && !error && <div className="alert alert-warning">{notice}</div>}
@@ -87,7 +104,7 @@ export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
             <label className="field-label">Username</label>
             <input
               className="input"
-              placeholder="Enter username"
+              placeholder={isAdminMode ? 'Enter administrator username' : 'Enter username'}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               autoComplete="username"
@@ -146,8 +163,8 @@ export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
           </div>
 
           <button className="btn btn-primary" type="submit" disabled={loading}>
-            {mode === 'register' ? <UserPlus size={17} /> : <LogIn size={17} />}
-            {loading ? 'Signing in...' : mode === 'login' ? 'Sign In' : 'Create Account'}
+            {mode === 'register' ? <UserPlus size={17} /> : isAdminMode ? <ShieldCheck size={17} /> : <LogIn size={17} />}
+            {loading ? 'Signing in...' : isAdminMode ? 'Sign In to Admin Portal' : mode === 'login' ? 'Sign In' : 'Create Account'}
           </button>
         </form>
       </div>

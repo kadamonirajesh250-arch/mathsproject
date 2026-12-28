@@ -8,6 +8,7 @@ import {
   CheckSquare,
   BarChart3,
   Settings,
+  ShieldCheck,
   GraduationCap,
   Moon,
   Sun,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react'
 
 export const NAV_ITEMS = [
+  { id: 'admin', label: 'Admin Dashboard', icon: ShieldCheck, adminOnly: true },
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'notes', label: 'Notes & AI Studio', icon: FileText },
   { id: 'notebook', label: 'Concept Notebook', icon: BookOpen },
@@ -55,7 +57,7 @@ export default function Sidebar({
         </div>
 
         <nav className="sidebar-nav">
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === 'admin').map((item) => {
             const Icon = item.icon
             return (
               <button
@@ -81,7 +83,7 @@ export default function Sidebar({
                 {user?.name || 'Student'}
               </div>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                Goal: {user?.daily_study_goal_hours || 2}h / day
+                {user?.role === 'admin' ? 'Administrator' : `Goal: ${user?.daily_study_goal_hours || 2}h / day`}
               </div>
             </div>
             <button
