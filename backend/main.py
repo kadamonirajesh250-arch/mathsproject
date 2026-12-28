@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .database import IS_PERSISTENT_DB, init_db
-from .routes import analytics, auth, chat, educator, flashcards, notebooks, notes, planner, quiz
+from .routes import analytics, auth, chat, flashcards, notebooks, notes, planner, quiz
 
 
 _db_initialized = False
@@ -86,7 +86,6 @@ app.include_router(quiz.router)
 app.include_router(flashcards.router)
 app.include_router(analytics.router)
 app.include_router(notebooks.router)
-app.include_router(educator.router)
 
 
 @app.get("/api/health")

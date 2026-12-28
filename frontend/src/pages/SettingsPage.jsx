@@ -5,7 +5,6 @@ import { apiRequest, setStoredToken } from '../api/client'
 export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme, onLogout, onNavigate }) {
   const [name, setName] = useState(user?.name || '')
   const [email, setEmail] = useState(user?.email || '')
-  const [role, setRole] = useState(user?.role === 'educator' ? 'educator' : 'learner')
   const [dailyGoal, setDailyGoal] = useState(user?.daily_study_goal_hours || 2.5)
   const [geminiKey, setGeminiKey] = useState('')
   const [testResult, setTestResult] = useState(null)
@@ -16,9 +15,8 @@ export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme
   useEffect(() => {
     setName(user?.name || '')
     setEmail(user?.email || '')
-    setRole(user?.role === 'educator' ? 'educator' : 'learner')
     setDailyGoal(user?.daily_study_goal_hours || 2.5)
-  }, [user?.id, user?.name, user?.email, user?.role, user?.daily_study_goal_hours])
+  }, [user?.id, user?.name, user?.email, user?.daily_study_goal_hours])
 
   // Password change state
   const [currentPassword, setCurrentPassword] = useState('')
@@ -35,7 +33,6 @@ export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme
       const payload = {
         name,
         email,
-        role,
         daily_study_goal_hours: Number(dailyGoal),
         preferred_theme: theme,
       }
@@ -163,13 +160,6 @@ export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme
             <div>
               <label className="field-label">Email</label>
               <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-            </div>
-            <div>
-              <label className="field-label">Account Role</label>
-              <select className="select" value={role} onChange={(e) => setRole(e.target.value)}>
-                <option value="learner">Learner (Concept Notebooks, PDF Search, Quizzes)</option>
-                <option value="educator">Educator (All Learner Tools + Conduct Class Quiz)</option>
-              </select>
             </div>
             <div>
               <label className="field-label">Daily Study Goal (Hours)</label>

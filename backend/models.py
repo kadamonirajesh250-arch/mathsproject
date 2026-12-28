@@ -29,7 +29,7 @@ class User(Base):
     username = Column(String(80), nullable=False, unique=True, index=True)
     name = Column(String(120), nullable=False, default="Student")
     email = Column(String(200), nullable=True)
-    role = Column(String(20), nullable=False, default="learner")  # learner | educator
+    role = Column(String(20), nullable=False, default="student")  # student
     is_active = Column(Boolean, nullable=False, default=True)
     password_hash = Column(String(255), nullable=False, default="")
     session_token = Column(String(255), nullable=True, index=True)
@@ -51,7 +51,6 @@ class User(Base):
     chat_messages = relationship("ChatMessage", back_populates="user", cascade="all, delete-orphan")
     teach_sessions = relationship("TeachSession", back_populates="user", cascade="all, delete-orphan")
     concept_notebooks = relationship("ConceptNotebook", back_populates="user", cascade="all, delete-orphan")
-    class_quiz_rooms = relationship("ClassQuizRoom", back_populates="educator", cascade="all, delete-orphan")
 
 
 class Subject(Base):
@@ -167,7 +166,6 @@ class Quiz(Base):
     document = relationship("Document", back_populates="quizzes")
     questions = relationship("Question", back_populates="quiz", cascade="all, delete-orphan")
     results = relationship("QuizResult", back_populates="quiz", cascade="all, delete-orphan")
-    class_rooms = relationship("ClassQuizRoom", back_populates="quiz", cascade="all, delete-orphan")
 
 
 class Question(Base):
@@ -347,40 +345,3 @@ class ConceptNotebook(Base):
     updated_at = Column(DateTime, nullable=False, default=utcnow)
 
     user = relationship("User", back_populates="concept_notebooks")
-
-
-class ClassQuizRoom(Base):
-    __tablename__ = "ClassQuizRooms"
-
-    id = Column(Integer, primary_key=True, index=True)
-    educator_id = Column(Integer, ForeignKey("Users.id", ondelete="CASCADE"), nullable=False)
-    quiz_id = Column(Integer, ForeignKey("Quizzes.id", ondelete="CASCADE"), nullable=False)
-    join_code = Column(String(12), nullable=False, unique=True, index=True)
-    title = Column(String(255), nullable=False)
-    subject_name = Column(String(120), nullable=False, default="General")
-    class_name = Column(String(120), nullable=False, default="")
-    is_active = Column(Boolean, nullable=False, default=True)
-    allow_retakes = Column(Boolean, nullable=False, default=True)
-    created_at = Column(DateTime, nullable=False, default=utcnow)
-
-    educator = relationship("User", back_populates="class_quiz_rooms")
-    quiz = relationship("Quiz", back_populates="class_rooms")
-    submissions = relationship("ClassQuizSubmission", back_populates="room", cascade="all, delete-orphan")
-
-
-class ClassQuizSubmission(Base):
-    __tablename__ = "ClassQuizSubmissions"
-
-    id = Column(Integer, primary_key=True, index=True)
-    room_id = Column(Integer, ForeignKey("ClassQuizRooms.id", ondelete="CASCADE"), nullable=False)
-    student_id = Column(Integer, ForeignKey("Users.id", ondelete="CASCADE"), nullable=False)
-    student_name = Column(String(120), nullable=False)
-    score_percent = Column(Float, nullable=False)
-    correct_answers = Column(Integer, nullable=False)
-    wrong_answers = Column(Integer, nullable=False)
-    total_questions = Column(Integer, nullable=False)
-    time_spent_seconds = Column(Integer, nullable=False, default=0)
-    answers_json = Column(Text, nullable=False, default="[]")
-    submitted_at = Column(DateTime, nullable=False, default=utcnow)
-
-    room = relationship("ClassQuizRoom", back_populates="submissions")

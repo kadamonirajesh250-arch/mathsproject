@@ -74,7 +74,6 @@ def get_current_user(
 
         if not IS_PERSISTENT_DB:
             uname = str(claims.get("uname") or "").strip().lower()
-            token_role = "educator" if claims.get("role") == "educator" else "learner"
             existing_user = db.query(models.User).filter(models.User.username == uname).first()
             exp_ts = claims.get("exp")
             exp_dt = (
@@ -88,7 +87,6 @@ def get_current_user(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="Your account is currently disabled.",
                     )
-                existing_user.role = token_role
                 existing_user.session_token = raw_token
                 existing_user.session_expires_at = exp_dt
                 db.commit()
@@ -101,7 +99,7 @@ def get_current_user(
                 username=uname,
                 name=str(claims.get("name") or uname),
                 email=str(claims.get("email") or f"{uname}@studybuddy.local"),
-                role=token_role,
+                role="student",
                 is_active=True,
                 password_hash=hash_password(raw_token[:24]),
                 session_token=raw_token,
@@ -119,15 +117,6 @@ def get_current_user(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid or expired session token. Please sign in again.",
     )
-
-
-def require_educator(user: models.User = Depends(get_current_user)) -> models.User:
-    if getattr(user, "role", "learner") != "educator":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Educator access is required to conduct or manage class quizzes.",
-        )
-    return user
 
 
 def get_gemini_for_user(user: models.User) -> GeminiService:

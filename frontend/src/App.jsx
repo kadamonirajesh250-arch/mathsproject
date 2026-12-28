@@ -25,7 +25,6 @@ const ConceptNotebookPage = lazyWithRetry(() => import('./pages/ConceptNotebookP
 const AskBuddyPage = lazyWithRetry(() => import('./pages/AskBuddyPage'))
 const StudyPlannerPage = lazyWithRetry(() => import('./pages/StudyPlannerPage'))
 const PracticeHubPage = lazyWithRetry(() => import('./pages/PracticeHubPage'))
-const EducatorQuizPage = lazyWithRetry(() => import('./pages/EducatorQuizPage'))
 const ProgressHubPage = lazyWithRetry(() => import('./pages/ProgressHubPage'))
 const SettingsPage = lazyWithRetry(() => import('./pages/SettingsPage'))
 
@@ -199,9 +198,6 @@ export default function App() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span className="badge badge-primary">
-              {user.role === 'educator' ? 'Educator' : 'Learner'}
-            </span>
             <span className={`badge ${user.gemini_configured ? 'badge-success' : 'badge-warning'}`}>
               <Sparkles size={13} />
               {user.gemini_configured ? 'Gemini AI Active' : 'Offline Note Mode'}
@@ -251,9 +247,6 @@ export default function App() {
                 weakTopicsMode={weakQuizTrigger}
                 onResetWeakMode={() => setWeakQuizTrigger(false)}
               />
-            )}
-            {activeTab === 'educator' && user.role === 'educator' && (
-              <EducatorQuizPage />
             )}
             {activeTab === 'progress' && (
               <ProgressHubPage

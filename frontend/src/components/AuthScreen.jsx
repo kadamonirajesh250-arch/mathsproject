@@ -6,7 +6,6 @@ import {
   Eye,
   EyeOff,
   BookOpen,
-  Presentation,
   Search,
   Sparkles,
   CheckSquare,
@@ -15,7 +14,6 @@ import { apiRequest, setStoredToken } from '../api/client'
 
 export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
   const [mode, setMode] = useState('login') // login | register
-  const [role, setRole] = useState('learner') // learner | educator
   const [username, setUsername] = useState('')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -38,8 +36,8 @@ export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
       const endpoint = mode === 'register' ? '/api/auth/register' : '/api/auth/login'
       const body =
         mode === 'register'
-          ? { username: username.trim(), name: name.trim(), email: email.trim(), password, role }
-          : { username: username.trim(), password, role }
+          ? { username: username.trim(), name: name.trim(), email: email.trim(), password }
+          : { username: username.trim(), password }
       const data = await apiRequest(endpoint, {
         method: 'POST',
         body: JSON.stringify(body),
@@ -81,28 +79,28 @@ export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
               Before You Start • Platform Overview
             </span>
             <h2 style={{ fontSize: '1.35rem', marginBottom: 8 }}>
-              Smart AI Study Workspace for Learners &amp; Educators
+              Smart AI Study Workspace Across Any Subject
             </h2>
             <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', marginTop: 0 }}>
-              Store notes or PDFs once across any subject, build adaptive concept notebooks, find Google PDF links instantly, and conduct live in-class quizzes.
+              Store notes or PDFs once across any subject, build adaptive concept notebooks, find Google PDF links instantly, and master weak topics.
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 14 }}>
               <div style={{ padding: 11, borderRadius: 10, background: 'var(--primary-soft)', border: '1px solid rgba(79,70,229,0.2)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.88rem', color: 'var(--primary)' }}>
-                  <BookOpen size={15} /> For Learners
+                  <BookOpen size={15} /> Adaptive Concept Notebooks &amp; Notes Studio
                 </div>
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: 3 }}>
-                  Interactive <strong>Concept Notebooks</strong> (adjust Real-World Examples vs. Theory depth), <strong>Google PDF Search</strong> inside Quizzes, <strong>Quiz History</strong>, Flashcards &amp; Study Planner.
+                  Create personalized <strong>Concept Notebooks</strong> (adjust Real-World Examples vs. Theory depth), upload/update PDFs, and search Google PDF download links directly inside Quizzes &amp; Flashcards.
                 </div>
               </div>
 
               <div style={{ padding: 11, borderRadius: 10, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.88rem' }}>
-                  <Presentation size={15} color="var(--accent)" /> For Educators
+                  <CheckSquare size={15} color="var(--accent)" /> Quizzes, History &amp; Study Planner
                 </div>
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: 3 }}>
-                  Includes <strong>all Learner tools</strong> plus <strong>Conduct Class Quiz</strong>: launch live class quizzes with a 6-character Join Code, live leaderboard &amp; CSV reports.
+                  Attempt multi-document quizzes, review past answers in <strong>Quiz History</strong>, practice spaced-repetition flashcards, and export Power BI analytics.
                 </div>
               </div>
             </div>
@@ -111,9 +109,9 @@ export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
           <div style={{ padding: 12, borderRadius: 10, background: 'var(--surface-alt)', border: '1px solid var(--border)', fontSize: '0.8rem' }}>
             <strong style={{ display: 'block', marginBottom: 6 }}>Quick 3-Step Guide</strong>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5, color: 'var(--text-muted)' }}>
-              <span><Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />1. Pick <strong>Learner</strong> or <strong>Educator</strong> and click <strong>Create Account</strong> (new users) or <strong>Sign In</strong>.</span>
+              <span><Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />1. Click <strong>Create Account</strong> (new users) or <strong>Sign In</strong> with your username and password.</span>
               <span><Search size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />2. Upload a PDF, search Google PDFs, or load starter sample notes from the Dashboard.</span>
-              <span><CheckSquare size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />3. Practice adaptive quizzes, track progress, or host a live class quiz.</span>
+              <span><CheckSquare size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />3. Practice adaptive quizzes, build Concept Notebooks, and track weak topics.</span>
             </div>
           </div>
         </div>
@@ -152,52 +150,6 @@ export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
         {error && <div className="alert alert-danger">{error}</div>}
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
-          <div>
-            <label className="field-label">Are you a Learner or an Educator?</label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <button
-                type="button"
-                onClick={() => setRole('learner')}
-                style={{
-                  padding: '10px 10px',
-                  borderRadius: 10,
-                  border: `1.5px solid ${role === 'learner' ? 'var(--primary)' : 'var(--border)'}`,
-                  background: role === 'learner' ? 'var(--primary-soft)' : 'var(--surface-alt)',
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  color: 'inherit',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.88rem', color: role === 'learner' ? 'var(--primary)' : 'inherit' }}>
-                  <BookOpen size={15} /> Learner
-                </div>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                  Concept Notebooks, PDF search &amp; Quizzes
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => setRole('educator')}
-                style={{
-                  padding: '10px 10px',
-                  borderRadius: 10,
-                  border: `1.5px solid ${role === 'educator' ? 'var(--primary)' : 'var(--border)'}`,
-                  background: role === 'educator' ? 'var(--primary-soft)' : 'var(--surface-alt)',
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  color: 'inherit',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.88rem', color: role === 'educator' ? 'var(--primary)' : 'inherit' }}>
-                  <Presentation size={15} /> Educator
-                </div>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                  All Learner tools + Conduct Class Quiz
-                </div>
-              </button>
-            </div>
-          </div>
-
           <div>
             <label className="field-label">Username</label>
             <input

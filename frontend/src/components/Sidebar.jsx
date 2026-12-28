@@ -3,7 +3,6 @@ import {
   LayoutDashboard,
   FileText,
   BookOpen,
-  Presentation,
   MessageSquare,
   CalendarDays,
   CheckSquare,
@@ -21,7 +20,6 @@ export const NAV_ITEMS = [
   { id: 'notebook', label: 'Concept Notebook', icon: BookOpen },
   { id: 'chat', label: 'Ask Study Buddy', icon: MessageSquare },
   { id: 'practice', label: 'Quiz & Flashcards', icon: CheckSquare },
-  { id: 'educator', label: 'Conduct Class Quiz', icon: Presentation, educatorOnly: true },
   { id: 'progress', label: 'Progress & Weak Topics', icon: BarChart3 },
   { id: 'planner', label: 'Study Planner', icon: CalendarDays },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -57,7 +55,7 @@ export default function Sidebar({
         </div>
 
         <nav className="sidebar-nav">
-          {NAV_ITEMS.filter((item) => !item.educatorOnly || user?.role === 'educator').map((item) => {
+          {NAV_ITEMS.map((item) => {
             const Icon = item.icon
             return (
               <button
@@ -80,10 +78,10 @@ export default function Sidebar({
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontWeight: 600, fontSize: '0.86rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {user?.name || 'Learner'}
+                {user?.name || 'Student'}
               </div>
-              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                {user?.role === 'educator' ? 'Educator Mode' : 'Learner Mode'} • {user?.daily_study_goal_hours || 2}h/d
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                Goal: {user?.daily_study_goal_hours || 2}h / day
               </div>
             </div>
             <button

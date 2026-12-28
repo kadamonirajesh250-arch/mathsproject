@@ -31,13 +31,11 @@ class RegisterRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     email: str = ""
     password: str = Field(..., min_length=6, max_length=128)
-    role: str = "learner"  # learner | educator
 
 
 class LoginRequest(BaseModel):
     username: str
     password: str
-    role: Optional[str] = None  # optional role selection at login: learner | educator
 
 
 class ChangePasswordRequest(BaseModel):
@@ -48,7 +46,6 @@ class ChangePasswordRequest(BaseModel):
 class SettingsUpdateRequest(BaseModel):
     name: str | None = None
     email: str | None = None
-    role: str | None = None
     daily_study_goal_hours: float | None = None
     preferred_theme: str | None = None
     gemini_api_key: str | None = None
@@ -64,30 +61,14 @@ def _session_expiry() -> datetime:
     return datetime.now(timezone.utc) + timedelta(days=SESSION_TTL_DAYS)
 
 
-def _normalize_role(raw_role: Optional[str], default: str = "learner") -> str:
-    if raw_role is None:
-        return default
-    cleaned = raw_role.strip().lower()
-    if cleaned == "student":
-        return "learner"
-    if cleaned in {"learner", "educator"}:
-        return cleaned
-    raise HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail="Account role must be either 'learner' or 'educator'.",
-    )
-
-
 def _user_payload(user: models.User) -> dict:
     gemini = GeminiService(api_key=user.gemini_api_key)
     key_source = "custom" if user.gemini_api_key else ("env" if gemini.is_configured else "none")
-    role_val = "educator" if getattr(user, "role", "learner") == "educator" else "learner"
     return {
         "id": user.id,
         "username": user.username,
         "name": user.name,
         "email": user.email,
-        "role": role_val,
         "daily_study_goal_hours": user.daily_study_goal_hours,
         "preferred_theme": user.preferred_theme,
         "has_custom_gemini_key": bool(user.gemini_api_key),
@@ -114,13 +95,12 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     if existing:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username already exists.")
 
-    role = _normalize_role(payload.role, default="learner")
     exp = _session_expiry()
     user = models.User(
         username=username,
         name=payload.name.strip(),
         email=email or f"{username}@studybuddy.local",
-        role=role,
+        role="student",
         is_active=True,
         password_hash=hash_password(payload.password),
         session_token="pending",
@@ -131,7 +111,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     db.add(user)
     db.flush()
     token = create_session_token(
-        user.id, user.username, user.name, user.email, role=role, expires_at=exp
+        user.id, user.username, user.name, user.email, expires_at=exp
     )
     user.session_token = token
     db.commit()
@@ -153,14 +133,10 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
             detail="Your account is currently disabled.",
         )
 
-    if payload.role:
-        user.role = _normalize_role(payload.role)
-    elif user.role not in {"learner", "educator"}:
-        user.role = "learner"
-
+    user.role = "student"
     exp = _session_expiry()
     token = create_session_token(
-        user.id, user.username, user.name, user.email, role=user.role, expires_at=exp
+        user.id, user.username, user.name, user.email, expires_at=exp
     )
     user.session_token = token
     user.session_expires_at = exp
@@ -206,9 +182,8 @@ def change_password(
         revoke_token(user.session_token)
     user.password_hash = hash_password(payload.new_password)
     exp = _session_expiry()
-    role_val = "educator" if getattr(user, "role", "learner") == "educator" else "learner"
     new_token = create_session_token(
-        user.id, user.username, user.name, user.email, role=role_val, expires_at=exp
+        user.id, user.username, user.name, user.email, expires_at=exp
     )
     user.session_token = new_token
     user.session_expires_at = exp
@@ -223,7 +198,6 @@ def update_settings(
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    old_role = "educator" if getattr(user, "role", "learner") == "educator" else "learner"
     if payload.name is not None:
         clean_name = payload.name.strip()
         if not clean_name:
@@ -234,8 +208,6 @@ def update_settings(
         if clean_email and not EMAIL_RE.match(clean_email):
             raise HTTPException(status_code=400, detail="Invalid email address format.")
         user.email = clean_email
-    if payload.role is not None:
-        user.role = _normalize_role(payload.role)
     if payload.daily_study_goal_hours is not None:
         user.daily_study_goal_hours = max(0.5, min(16.0, float(payload.daily_study_goal_hours)))
     if payload.preferred_theme in {"light", "dark"}:
@@ -246,22 +218,9 @@ def update_settings(
         cleaned = payload.gemini_api_key.strip()
         user.gemini_api_key = cleaned if cleaned else None
 
-    new_role = "educator" if getattr(user, "role", "learner") == "educator" else "learner"
-    rotated_token = None
-    if new_role != old_role:
-        exp = _session_expiry()
-        rotated_token = create_session_token(
-            user.id, user.username, user.name, user.email, role=new_role, expires_at=exp
-        )
-        user.session_token = rotated_token
-        user.session_expires_at = exp
-
     db.commit()
     db.refresh(user)
-    resp = {"user": _user_payload(user)}
-    if rotated_token:
-        resp["token"] = rotated_token
-    return resp
+    return {"user": _user_payload(user)}
 
 
 @router.post("/test-gemini")

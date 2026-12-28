@@ -96,11 +96,11 @@ def init_db():
 
     db = SessionLocal()
     try:
-        # Remove any legacy admin accounts; normalize legacy 'student' role -> 'learner'
+        # Remove any legacy admin accounts; normalize roles to 'student'
         for adm in db.query(models.User).filter(models.User.role == "admin").all():
             db.delete(adm)
-        db.query(models.User).filter(models.User.role == "student").update(
-            {"role": "learner"}, synchronize_session=False
+        db.query(models.User).filter(models.User.role.in_(["learner", "educator"])).update(
+            {"role": "student"}, synchronize_session=False
         )
 
         # Remove legacy 10-module auto-seeded sample documents & core-syllabus AI topics

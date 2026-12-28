@@ -512,34 +512,26 @@ def test_replace_pdf_serves_from_blob_and_signed_tokens(client):
     assert dl_res.content.startswith(b"%PDF")
 
 
-def test_learner_concept_notebook_and_educator_class_quiz_flow(client):
-    # 1. Register a Learner
-    l_reg = client.post(
+def test_concept_notebook_generation_refinement_and_pdf_export(client):
+    reg = client.post(
         "/api/auth/register",
         json={
-            "username": "learner_one",
-            "name": "Learner One",
-            "email": "learner@studybuddy.local",
+            "username": "notebook_student",
+            "name": "Notebook Student",
+            "email": "notebook@studybuddy.local",
             "password": "password123",
-            "role": "learner",
         },
     )
-    assert l_reg.status_code == 200
-    assert l_reg.json()["user"]["role"] == "learner"
-    l_hdr = {"Authorization": f"Bearer {l_reg.json()['token']}"}
+    assert reg.status_code == 200
+    hdr = {"Authorization": f"Bearer {reg.json()['token']}"}
 
-    # Learner cannot create educator class rooms (403)
-    forbidden = client.post(
-        "/api/educator/rooms",
-        headers=l_hdr,
-        json={"title": "Unauthorized Class", "topic_names": ["Algebra"]},
-    )
-    assert forbidden.status_code == 403
+    # Removed educator routes return 404
+    assert client.get("/api/educator/rooms", headers=hdr).status_code == 404
 
-    # Learner creates a personalized Concept Notebook and adapts it
+    # Create a personalized Concept Notebook and adapt it
     nb_res = client.post(
         "/api/notebooks/generate",
-        headers=l_hdr,
+        headers=hdr,
         json={
             "topic": "Conservation of Momentum",
             "subject_name": "Physics",
@@ -558,7 +550,7 @@ def test_learner_concept_notebook_and_educator_class_quiz_flow(client):
 
     refine_res = client.post(
         f"/api/notebooks/{nb['id']}/refine",
-        headers=l_hdr,
+        headers=hdr,
         json={"instruction": "Add more real-world examples and deep theory"},
     )
     assert refine_res.status_code == 200
@@ -567,83 +559,10 @@ def test_learner_concept_notebook_and_educator_class_quiz_flow(client):
     assert refined_nb["preferences"]["theory_depth"] == 5
     assert len(refined_nb["sections"]["concept_cards"][0]["real_world_examples"]) == 5
 
-    pdf_res = client.get(f"/api/notebooks/{nb['id']}/pdf", headers=l_hdr)
+    pdf_res = client.get(f"/api/notebooks/{nb['id']}/pdf", headers=hdr)
     assert pdf_res.status_code == 200
     assert pdf_res.content.startswith(b"%PDF")
 
-    # 2. Register an Educator (has all learner features + conducts live class quizzes)
-    e_reg = client.post(
-        "/api/auth/register",
-        json={
-            "username": "prof_smith",
-            "name": "Prof Smith",
-            "email": "prof@studybuddy.local",
-            "password": "password123",
-            "role": "educator",
-        },
-    )
-    assert e_reg.status_code == 200
-    assert e_reg.json()["user"]["role"] == "educator"
-    e_hdr = {"Authorization": f"Bearer {e_reg.json()['token']}"}
-
-    # Educator can also use Concept Notebooks (all learner features included)
-    e_nb = client.post(
-        "/api/notebooks/generate",
-        headers=e_hdr,
-        json={"topic": "Newton Second Law", "subject_name": "Physics"},
-    )
-    assert e_nb.status_code == 200
-
-    # Educator creates a Live Class Quiz Room with custom question + join code
-    room_res = client.post(
-        "/api/educator/rooms",
-        headers=e_hdr,
-        json={
-            "title": "Physics Live Quiz",
-            "class_name": "Section A",
-            "subject_name": "Physics",
-            "question_count": 2,
-            "custom_questions": [
-                {
-                    "question_text": "Which quantity equals mass multiplied by velocity?",
-                    "question_type": "mcq",
-                    "options": ["Momentum", "Acceleration", "Force", "Power"],
-                    "correct_answer": "Momentum",
-                    "topic_name": "Momentum",
-                }
-            ],
-            "topic_names": ["Momentum"],
-        },
-    )
-    assert room_res.status_code == 200
-    room = room_res.json()["room"]
-    join_code = room["join_code"]
-    assert len(join_code) >= 6
-
-    # Learner joins by code (answers hidden) and submits
-    join_res = client.get(f"/api/educator/join/{join_code}", headers=l_hdr)
-    assert join_res.status_code == 200
-    qs = join_res.json()["questions"]
-    assert len(qs) >= 1
-    assert "correct_answer" not in qs[0]
-
-    sub_res = client.post(
-        f"/api/educator/join/{join_code}/submit",
-        headers=l_hdr,
-        json={"answers": {str(qs[0]["id"]): "Momentum"}, "time_spent_seconds": 25},
-    )
-    assert sub_res.status_code == 200
-    assert sub_res.json()["submission"]["rank"] == 1
-
-    # Educator sees learner on live leaderboard & can export CSV
-    detail_res = client.get(f"/api/educator/rooms/{room['id']}", headers=e_hdr)
-    assert detail_res.status_code == 200
-    assert len(detail_res.json()["submissions"]) == 1
-    assert detail_res.json()["submissions"][0]["student_name"] == "Learner One"
-
-    csv_res = client.get(f"/api/educator/rooms/{room['id']}/export", headers=e_hdr)
-    assert csv_res.status_code == 200
-    assert "Learner One" in csv_res.text
 
 
 

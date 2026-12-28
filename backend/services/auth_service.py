@@ -52,19 +52,16 @@ def create_session_token(
     username: Optional[str] = None,
     name: Optional[str] = None,
     email: Optional[str] = None,
-    role: str = "learner",
     expires_at: Optional[datetime] = None,
 ) -> str:
     if user_id is None or not username:
         return secrets.token_urlsafe(32)
     exp_ts = int((expires_at or datetime.now(timezone.utc)).timestamp())
-    clean_role = "educator" if role == "educator" else "learner"
     payload = {
         "uid": int(user_id),
         "uname": username,
         "name": name or username,
         "email": email or "",
-        "role": clean_role,
         "exp": exp_ts,
         "jti": secrets.token_hex(8),
     }
