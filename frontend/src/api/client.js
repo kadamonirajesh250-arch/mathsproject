@@ -49,7 +49,10 @@ export async function apiRequest(path, options = {}) {
     // Allow auth screen to handle invalid/expired token
     const data = await res.json().catch(() => ({}));
     const msg = extractErrorMessage(data, "Authentication required");
-    const isAuthAttempt = path === "/api/auth/login" || path === "/api/auth/register";
+    const isAuthAttempt =
+      path === "/api/auth/login" ||
+      path === "/api/auth/register" ||
+      Boolean(options.skipUnauthorizedEvent);
     if (!isAuthAttempt) {
       setStoredToken("");
       if (typeof window !== "undefined") {

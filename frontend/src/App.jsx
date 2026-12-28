@@ -64,7 +64,7 @@ export default function App() {
       setCheckingAuth(false)
       return
     }
-    apiRequest('/api/auth/me')
+    apiRequest('/api/auth/me', { skipUnauthorizedEvent: true })
       .then((res) => {
         setUser(res.user)
         if (res.user?.preferred_theme) {
@@ -74,6 +74,7 @@ export default function App() {
       .catch(() => {
         setStoredToken('')
         setUser(null)
+        setAuthNotice('')
       })
       .finally(() => setCheckingAuth(false))
   }, [])

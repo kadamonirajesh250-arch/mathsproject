@@ -11,11 +11,13 @@ export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState(initialNotice)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState(initialNotice)
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
+    setNotice('')
     if (mode === 'register' && password.length < 6) {
       setError('Password must be at least 6 characters long.')
       return
@@ -59,19 +61,20 @@ export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
           <button
             type="button"
             className={`tab-btn ${mode === 'login' ? 'active' : ''}`}
-            onClick={() => { setMode('login'); setError('') }}
+            onClick={() => { setMode('login'); setError(''); setNotice('') }}
           >
             Sign In
           </button>
           <button
             type="button"
             className={`tab-btn ${mode === 'register' ? 'active' : ''}`}
-            onClick={() => { setMode('register'); setError('') }}
+            onClick={() => { setMode('register'); setError(''); setNotice('') }}
           >
             Create Account
           </button>
         </div>
 
+        {notice && !error && <div className="alert alert-warning">{notice}</div>}
         {error && <div className="alert alert-danger">{error}</div>}
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
