@@ -337,6 +337,8 @@ def generate_quiz(
 
 @router.get("/list")
 def list_quizzes(
+    q: Optional[str] = None,
+    difficulty: Optional[str] = None,
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -344,23 +346,46 @@ def list_quizzes(
         db.query(models.QuizResult)
         .filter(models.QuizResult.user_id == user.id)
         .order_by(models.QuizResult.completed_at.desc())
-        .limit(30)
+        .limit(100)
         .all()
     )
     quiz_map = {
-        q.id: q for q in db.query(models.Quiz).filter(models.Quiz.user_id == user.id).all()
+        qz.id: qz for qz in db.query(models.Quiz).filter(models.Quiz.user_id == user.id).all()
     }
+    subj_map = {
+        s.id: s.name for s in db.query(models.Subject).filter(models.Subject.user_id == user.id).all()
+    }
+
+    q_filter = (q or "").strip().lower()
+    diff_filter = (difficulty or "").strip().lower()
+
     history = []
     for r in results:
-        q = quiz_map.get(r.quiz_id)
+        qz = quiz_map.get(r.quiz_id)
+        title = qz.title if qz else f"Quiz #{r.quiz_id}"
+        topic_name = qz.topic_name if qz else "Mixed"
+        mod_name = qz.module_name if qz else "General"
+        diff = qz.difficulty if qz else "Medium"
+        subj_name = subj_map.get(r.subject_id, "General")
+
+        if q_filter and (
+            q_filter not in title.lower()
+            and q_filter not in (topic_name or "").lower()
+            and q_filter not in (subj_name or "").lower()
+        ):
+            continue
+        if diff_filter and diff_filter != "all" and diff.lower() != diff_filter:
+            continue
+
         history.append(
             {
                 "result_id": r.id,
                 "quiz_id": r.quiz_id,
-                "title": q.title if q else f"Quiz #{r.quiz_id}",
-                "module_name": q.module_name if q else "General",
-                "topic_name": q.topic_name if q else "Mixed",
-                "difficulty": q.difficulty if q else "Medium",
+                "title": title,
+                "subject_name": subj_name,
+                "module_name": mod_name,
+                "topic_name": topic_name,
+                "difficulty": diff,
                 "score_percent": r.score_percent,
                 "correct_answers": r.correct_answers,
                 "wrong_answers": r.wrong_answers,
@@ -370,6 +395,71 @@ def list_quizzes(
             }
         )
     return {"history": history}
+
+
+@router.get("/results/{result_id}")
+def get_quiz_result_detail(
+    result_id: int,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Fetch full question-by-question review for a past quiz attempt."""
+    res = (
+        db.query(models.QuizResult)
+        .filter(models.QuizResult.id == result_id, models.QuizResult.user_id == user.id)
+        .first()
+    )
+    if not res:
+        raise HTTPException(status_code=404, detail="Quiz history entry not found.")
+
+    qz = db.query(models.Quiz).filter(models.Quiz.id == res.quiz_id, models.Quiz.user_id == user.id).first()
+    subj = db.query(models.Subject).filter(models.Subject.id == res.subject_id).first() if res.subject_id else None
+
+    try:
+        details = json.loads(res.answers_json or "[]")
+    except json.JSONDecodeError:
+        details = []
+
+    if not details and qz and qz.questions:
+        details = [_serialize_question(q, include_answer=True) for q in qz.questions]
+
+    return {
+        "result": {
+            "id": res.id,
+            "result_id": res.id,
+            "quiz_id": res.quiz_id,
+            "title": qz.title if qz else f"Quiz #{res.quiz_id}",
+            "subject_name": subj.name if subj else "General",
+            "topic_name": qz.topic_name if qz else "Mixed",
+            "difficulty": qz.difficulty if qz else "Medium",
+            "score_percent": res.score_percent,
+            "correct_answers": res.correct_answers,
+            "wrong_answers": res.wrong_answers,
+            "total_questions": res.total_questions,
+            "time_spent_seconds": res.time_spent_seconds,
+            "completed_at": res.completed_at.isoformat(),
+            "details": details,
+        }
+    }
+
+
+@router.delete("/results/{result_id}")
+def delete_quiz_result(
+    result_id: int,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Remove a quiz attempt from Quiz History."""
+    res = (
+        db.query(models.QuizResult)
+        .filter(models.QuizResult.id == result_id, models.QuizResult.user_id == user.id)
+        .first()
+    )
+    if not res:
+        raise HTTPException(status_code=404, detail="Quiz history entry not found.")
+    db.delete(res)
+    db.commit()
+    return {"status": "deleted", "result_id": result_id}
 
 
 @router.get("/{quiz_id}")

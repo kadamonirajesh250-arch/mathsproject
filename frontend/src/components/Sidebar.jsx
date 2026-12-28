@@ -2,12 +2,13 @@ import React from 'react'
 import {
   LayoutDashboard,
   FileText,
+  BookOpen,
+  Presentation,
   MessageSquare,
   CalendarDays,
   CheckSquare,
   BarChart3,
   Settings,
-  ShieldCheck,
   GraduationCap,
   Moon,
   Sun,
@@ -15,11 +16,12 @@ import {
 } from 'lucide-react'
 
 export const NAV_ITEMS = [
-  { id: 'admin', label: 'Admin Dashboard', icon: ShieldCheck, adminOnly: true },
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'notes', label: 'Notes & AI Studio', icon: FileText },
+  { id: 'notebook', label: 'Concept Notebook', icon: BookOpen },
   { id: 'chat', label: 'Ask Study Buddy', icon: MessageSquare },
   { id: 'practice', label: 'Quiz & Flashcards', icon: CheckSquare },
+  { id: 'educator', label: 'Conduct Class Quiz', icon: Presentation, educatorOnly: true },
   { id: 'progress', label: 'Progress & Weak Topics', icon: BarChart3 },
   { id: 'planner', label: 'Study Planner', icon: CalendarDays },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -47,13 +49,15 @@ export default function Sidebar({
             <GraduationCap size={22} />
           </div>
           <div className="brand-text">
-            <h2>Study Buddy</h2>
-            <span>Any-Subject AI Tutor</span>
+            <h2>StudyBuddy</h2>
+            <span style={{ display: 'block', lineHeight: 1.25 }}>
+              Smart Student Learning and Academic Management System
+            </span>
           </div>
         </div>
 
         <nav className="sidebar-nav">
-          {NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === 'admin').map((item) => {
+          {NAV_ITEMS.filter((item) => !item.educatorOnly || user?.role === 'educator').map((item) => {
             const Icon = item.icon
             return (
               <button
@@ -76,10 +80,10 @@ export default function Sidebar({
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontWeight: 600, fontSize: '0.86rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {user?.name || 'Student'}
+                {user?.name || 'Learner'}
               </div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                {user?.role === 'admin' ? 'Administrator' : `Goal: ${user?.daily_study_goal_hours || 2}h / day`}
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                {user?.role === 'educator' ? 'Educator Mode' : 'Learner Mode'} • {user?.daily_study_goal_hours || 2}h/d
               </div>
             </div>
             <button

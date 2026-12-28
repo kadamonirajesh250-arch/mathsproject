@@ -6,22 +6,19 @@ import Sidebar, { NAV_ITEMS } from './components/Sidebar'
 
 const DashboardPage = lazy(() => import('./pages/DashboardPage'))
 const NotesLibraryPage = lazy(() => import('./pages/NotesLibraryPage'))
+const ConceptNotebookPage = lazy(() => import('./pages/ConceptNotebookPage'))
 const AskBuddyPage = lazy(() => import('./pages/AskBuddyPage'))
 const StudyPlannerPage = lazy(() => import('./pages/StudyPlannerPage'))
 const PracticeHubPage = lazy(() => import('./pages/PracticeHubPage'))
+const EducatorQuizPage = lazy(() => import('./pages/EducatorQuizPage'))
 const ProgressHubPage = lazy(() => import('./pages/ProgressHubPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
-const AdminPage = lazy(() => import('./pages/AdminPage'))
 
 export default function App() {
   const [user, setUser] = useState(null)
   const [checkingAuth, setCheckingAuth] = useState(true)
-  const [isAdminRoute, setIsAdminRoute] = useState(() =>
-    typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')
-  )
-  const [activeTab, setActiveTab] = useState(() =>
-    typeof window !== 'undefined' && window.location.pathname.startsWith('/admin') ? 'admin' : 'dashboard'
-  )
+  const [authNotice, setAuthNotice] = useState('')
+  const [activeTab, setActiveTab] = useState('dashboard')
   const [notesSubTab, setNotesSubTab] = useState('library') // library | search-create | summarizer
   const [practiceSubTab, setPracticeSubTab] = useState('quiz') // quiz | flashcards
   const [progressSubTab, setProgressSubTab] = useState('overview') // overview | weak-topics
@@ -32,19 +29,19 @@ export default function App() {
   const [weakQuizTrigger, setWeakQuizTrigger] = useState(false)
 
   useEffect(() => {
-    const onPopState = () => {
-      const adminPath = window.location.pathname.startsWith('/admin')
-      setIsAdminRoute(adminPath)
-      if (adminPath) setActiveTab('admin')
-    }
-    window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
-  }, [])
-
-  useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
     localStorage.setItem('study_buddy_theme', theme)
   }, [theme])
+
+  useEffect(() => {
+    const handleUnauthorized = (ev) => {
+      setStoredToken('')
+      setUser(null)
+      setAuthNotice(ev?.detail || 'Your session expired. Please sign in again.')
+    }
+    window.addEventListener('studybuddy:unauthorized', handleUnauthorized)
+    return () => window.removeEventListener('studybuddy:unauthorized', handleUnauthorized)
+  }, [])
 
   useEffect(() => {
     const token = getStoredToken()
@@ -55,9 +52,6 @@ export default function App() {
     apiRequest('/api/auth/me')
       .then((res) => {
         setUser(res.user)
-        if (res.user?.role === 'admin') {
-          setActiveTab('admin')
-        }
         if (res.user?.preferred_theme) {
           setTheme(res.user.preferred_theme)
         }
@@ -134,7 +128,7 @@ export default function App() {
   if (checkingAuth) {
     return (
       <div className="auth-wrapper">
-        <div className="card">Loading Study Buddy...</div>
+        <div className="card">Loading StudyBuddy...</div>
       </div>
     )
   }
@@ -142,42 +136,14 @@ export default function App() {
   if (!user) {
     return (
       <AuthScreen
-        isAdminPortal={isAdminRoute}
+        initialNotice={authNotice}
         onAuthenticated={(u) => {
+          setAuthNotice('')
           setUser(u)
-          setActiveTab(u?.role === 'admin' ? 'admin' : 'dashboard')
+          setActiveTab('dashboard')
           if (u?.preferred_theme) setTheme(u.preferred_theme)
         }}
       />
-    )
-  }
-
-  if (isAdminRoute && user.role !== 'admin') {
-    return (
-      <div className="auth-wrapper">
-        <div className="auth-card" style={{ textAlign: 'center' }}>
-          <h2 style={{ marginBottom: 8 }}>Administrator Access Required</h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: 18 }}>
-            You are currently signed in as student <strong>@{user.username}</strong>. Sign out to log in with an administrator account.
-          </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <button type="button" className="btn btn-primary" onClick={handleLogout}>
-              Sign Out &amp; Sign In as Admin
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => {
-                window.history.pushState({}, '', '/')
-                setIsAdminRoute(false)
-                setActiveTab('dashboard')
-              }}
-            >
-              Return to Student App
-            </button>
-          </div>
-        </div>
-      </div>
     )
   }
 
@@ -216,6 +182,9 @@ export default function App() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="badge badge-primary">
+              {user.role === 'educator' ? 'Educator' : 'Learner'}
+            </span>
             <span className={`badge ${user.gemini_configured ? 'badge-success' : 'badge-warning'}`}>
               <Sparkles size={13} />
               {user.gemini_configured ? 'Gemini AI Active' : 'Offline Note Mode'}
@@ -225,7 +194,6 @@ export default function App() {
 
         <div className="page-content page-fade" key={activeTab}>
           <Suspense fallback={<div className="card">Loading workspace...</div>}>
-            {activeTab === 'admin' && user?.role === 'admin' && <AdminPage />}
             {activeTab === 'dashboard' && (
               <DashboardPage
                 onNavigate={navigateTo}
@@ -248,6 +216,15 @@ export default function App() {
                 }}
               />
             )}
+            {activeTab === 'notebook' && (
+              <ConceptNotebookPage
+                onQuizDocument={(docId) => {
+                  setPreselectedDocId(docId)
+                  setPracticeSubTab('quiz')
+                  setActiveTab('practice')
+                }}
+              />
+            )}
             {activeTab === 'chat' && <AskBuddyPage />}
             {activeTab === 'practice' && (
               <PracticeHubPage
@@ -257,6 +234,9 @@ export default function App() {
                 weakTopicsMode={weakQuizTrigger}
                 onResetWeakMode={() => setWeakQuizTrigger(false)}
               />
+            )}
+            {activeTab === 'educator' && user.role === 'educator' && (
+              <EducatorQuizPage />
             )}
             {activeTab === 'progress' && (
               <ProgressHubPage

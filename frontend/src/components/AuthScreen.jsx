@@ -1,24 +1,17 @@
-import React, { useEffect, useState } from 'react'
-import { GraduationCap, LogIn, UserPlus, ShieldCheck, Eye, EyeOff } from 'lucide-react'
+import React, { useState } from 'react'
+import { GraduationCap, LogIn, UserPlus, Eye, EyeOff, BookOpen, Presentation } from 'lucide-react'
 import { apiRequest, setStoredToken } from '../api/client'
 
-export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
-  const [mode, setMode] = useState(isAdminPortal ? 'admin' : 'login') // login | register | admin
+export default function AuthScreen({ onAuthenticated, initialNotice = '' }) {
+  const [mode, setMode] = useState('login') // login | register
+  const [role, setRole] = useState('learner') // learner | educator
   const [username, setUsername] = useState('')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (isAdminPortal) {
-      setMode('admin')
-    }
-  }, [isAdminPortal])
-
-  const isAdminMode = mode === 'admin'
+  const [error, setError] = useState(initialNotice)
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -32,30 +25,12 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
       const endpoint = mode === 'register' ? '/api/auth/register' : '/api/auth/login'
       const body =
         mode === 'register'
-          ? { username: username.trim(), name: name.trim(), email: email.trim(), password }
-          : { username: username.trim(), password }
+          ? { username: username.trim(), name: name.trim(), email: email.trim(), password, role }
+          : { username: username.trim(), password, role }
       const data = await apiRequest(endpoint, {
         method: 'POST',
         body: JSON.stringify(body),
       })
-      if (isAdminMode && data.user?.role !== 'admin') {
-        setError('Access denied: Administrator account required.')
-        return
-      }
-      setStoredToken(data.token)
-      onAuthenticated(data.user)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleDemoStudentLogin = async () => {
-    setError('')
-    setLoading(true)
-    try {
-      const data = await apiRequest('/api/auth/demo-login', { method: 'POST' })
       setStoredToken(data.token)
       onAuthenticated(data.user)
     } catch (err) {
@@ -70,12 +45,12 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
       <div className="auth-card">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
           <div className="brand-icon">
-            {isAdminMode ? <ShieldCheck size={22} /> : <GraduationCap size={22} />}
+            <GraduationCap size={22} />
           </div>
           <div>
-            <h1 style={{ fontSize: '1.4rem' }}>{isAdminMode ? 'Study Buddy Admin' : 'Study Buddy'}</h1>
-            <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-              {isAdminMode ? 'Protected Administrator Portal' : 'AI-Powered Personal Study Assistant'}
+            <h1 style={{ fontSize: '1.4rem' }}>StudyBuddy</h1>
+            <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)', display: 'block', lineHeight: 1.3 }}>
+              Smart Student Learning and Academic Management System
             </span>
           </div>
         </div>
@@ -86,7 +61,7 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
             className={`tab-btn ${mode === 'login' ? 'active' : ''}`}
             onClick={() => { setMode('login'); setError('') }}
           >
-            Student Sign In
+            Sign In
           </button>
           <button
             type="button"
@@ -95,24 +70,62 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
           >
             Create Account
           </button>
-          <button
-            type="button"
-            className={`tab-btn ${mode === 'admin' ? 'active' : ''}`}
-            onClick={() => { setMode('admin'); setError('') }}
-          >
-            <ShieldCheck size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-            Admin Login
-          </button>
         </div>
 
         {error && <div className="alert alert-danger">{error}</div>}
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
           <div>
+            <label className="field-label">Are you a Learner or an Educator?</label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => setRole('learner')}
+                style={{
+                  padding: '10px 10px',
+                  borderRadius: 10,
+                  border: `1.5px solid ${role === 'learner' ? 'var(--primary)' : 'var(--border)'}`,
+                  background: role === 'learner' ? 'var(--primary-soft)' : 'var(--surface-alt)',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  color: 'inherit',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.88rem', color: role === 'learner' ? 'var(--primary)' : 'inherit' }}>
+                  <BookOpen size={15} /> Learner
+                </div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                  Concept Notebooks, PDF search &amp; Quizzes
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRole('educator')}
+                style={{
+                  padding: '10px 10px',
+                  borderRadius: 10,
+                  border: `1.5px solid ${role === 'educator' ? 'var(--primary)' : 'var(--border)'}`,
+                  background: role === 'educator' ? 'var(--primary-soft)' : 'var(--surface-alt)',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  color: 'inherit',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.88rem', color: role === 'educator' ? 'var(--primary)' : 'inherit' }}>
+                  <Presentation size={15} /> Educator
+                </div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                  All Learner tools + Conduct Class Quiz
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div>
             <label className="field-label">Username</label>
             <input
               className="input"
-              placeholder={isAdminMode ? 'Enter administrator username' : 'Enter username'}
+              placeholder="Enter username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               autoComplete="username"
@@ -126,7 +139,7 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
                 <label className="field-label">Full Name</label>
                 <input
                   className="input"
-                  placeholder="Alex Student"
+                  placeholder="Enter your full name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   required
@@ -137,7 +150,7 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
                 <input
                   className="input"
                   type="email"
-                  placeholder="alex@university.edu"
+                  placeholder="student@university.edu"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
@@ -171,20 +184,9 @@ export default function AuthScreen({ onAuthenticated, isAdminPortal = false }) {
           </div>
 
           <button className="btn btn-primary" type="submit" disabled={loading}>
-            {mode === 'register' ? <UserPlus size={17} /> : isAdminMode ? <ShieldCheck size={17} /> : <LogIn size={17} />}
-            {loading ? 'Signing in...' : isAdminMode ? 'Sign In to Admin Portal' : mode === 'login' ? 'Sign In' : 'Create Account'}
+            {mode === 'register' ? <UserPlus size={17} /> : <LogIn size={17} />}
+            {loading ? 'Signing in...' : mode === 'login' ? 'Sign In' : 'Create Account'}
           </button>
-
-          {mode === 'login' && (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleDemoStudentLogin}
-              disabled={loading}
-            >
-              <GraduationCap size={16} /> Quick Demo Student Login
-            </button>
-          )}
         </form>
       </div>
     </div>

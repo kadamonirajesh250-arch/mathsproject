@@ -1,6 +1,7 @@
 """Notes Library, PDF/TXT upload, Topic Google Links Search, AI Note Creator, and Summarizer routes."""
 
 import json
+import re
 import uuid
 from pathlib import Path
 from typing import List, Optional
@@ -15,6 +16,7 @@ from ..database import UPLOADS_DIR, get_db
 from ..services.auth_service import ensure_default_subject
 from ..services.pdf_service import (
     NoExtractableTextError,
+    build_text_pdf_bytes,
     extract_chapters_and_topics,
     extract_text_from_pdf_bytes,
     safe_content_disposition_filename,
@@ -64,6 +66,17 @@ class AgentCreateNotesRequest(BaseModel):
     style: str = "comprehensive"
     instructions: str = ""
     save_to_library: bool = True
+
+
+class GenerateTopicsPdfRequest(BaseModel):
+    topics: List[str] = []
+    topics_text: str = ""
+    title: str = ""
+    subject_id: Optional[int] = None
+    subject_name: Optional[str] = None
+    module_name: str = ""
+    style: str = "comprehensive"
+    instructions: str = ""
 
 
 class SummarizeRequest(BaseModel):
@@ -386,14 +399,19 @@ def download_document_file(
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    query = db.query(models.Document).filter(models.Document.id == doc_id)
-    if getattr(user, "role", "student") != "admin":
-        query = query.filter(models.Document.user_id == user.id)
-    doc = query.first()
+    doc = (
+        db.query(models.Document)
+        .filter(models.Document.id == doc_id, models.Document.user_id == user.id)
+        .first()
+    )
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
 
-    if doc.file_path and Path(doc.file_path).exists():
+    if doc.file_blob:
+        content = bytes(doc.file_blob)
+        media_type = "application/pdf" if doc.file_type == "pdf" else "text/plain; charset=utf-8"
+        dl_name = safe_content_disposition_filename(doc.filename or f"{doc.title}.{doc.file_type}")
+    elif doc.file_path and Path(doc.file_path).exists():
         content = Path(doc.file_path).read_bytes()
         media_type = "application/pdf" if doc.file_type == "pdf" else "text/plain; charset=utf-8"
         dl_name = safe_content_disposition_filename(doc.filename or f"{doc.title}.{doc.file_type}")
@@ -412,16 +430,7 @@ def download_document_file(
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
 
 
-@router.post("/upload")
-async def upload_document(
-    file: UploadFile = File(...),
-    title: str = Form(""),
-    subject_id: Optional[int] = Form(None),
-    subject_name: str = Form(""),
-    module_name: str = Form("General"),
-    user: models.User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
+async def _parse_uploaded_file(file: UploadFile):
     filename = sanitize_filename(file.filename or "uploaded_notes")
     lower = filename.lower()
     if not (lower.endswith(".pdf") or lower.endswith(".txt") or lower.endswith(".md")):
@@ -452,6 +461,21 @@ async def upload_document(
         page_count = 1
         file_type = "txt"
 
+    return filename, raw_bytes, file_type, extracted_text, page_count
+
+
+@router.post("/upload")
+async def upload_document(
+    file: UploadFile = File(...),
+    title: str = Form(""),
+    subject_id: Optional[int] = Form(None),
+    subject_name: str = Form(""),
+    module_name: str = Form("General"),
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    filename, raw_bytes, file_type, extracted_text, page_count = await _parse_uploaded_file(file)
+
     subj = _resolve_subject(db, user.id, subject_id, subject_name)
     doc_title = title.strip() or filename.rsplit(".", 1)[0]
     known_topics = [t.name for t in db.query(models.Topic).filter(models.Topic.subject_id == subj.id).all()]
@@ -470,6 +494,7 @@ async def upload_document(
         filename=filename,
         file_type=file_type,
         file_path=str(saved_path),
+        file_blob=raw_bytes,
         extracted_text=extracted_text,
         extracted_chapters_json=json.dumps(extracted_meta["chapters"]),
         extracted_topics_json=json.dumps(extracted_meta["topics"]),
@@ -490,6 +515,68 @@ async def upload_document(
     db.commit()
     db.refresh(doc)
     return {"document": _serialize_doc(doc, subj.name)}
+
+
+@router.post("/documents/{doc_id}/replace")
+async def replace_document_file(
+    doc_id: int,
+    file: UploadFile = File(...),
+    title: str = Form(""),
+    subject_id: Optional[int] = Form(None),
+    module_name: str = Form(""),
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Replace an existing stored PDF/TXT file and refresh its extracted text and topics."""
+    doc = (
+        db.query(models.Document)
+        .filter(models.Document.id == doc_id, models.Document.user_id == user.id)
+        .first()
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    filename, raw_bytes, file_type, extracted_text, page_count = await _parse_uploaded_file(file)
+    subj = _resolve_subject(db, user.id, subject_id or doc.subject_id, None)
+    doc_title = title.strip() or doc.title or filename.rsplit(".", 1)[0]
+    category_label = module_name.strip() or doc.module_name or subj.name
+
+    known_topics = [t.name for t in db.query(models.Topic).filter(models.Topic.subject_id == subj.id).all()]
+    gemini = get_gemini_for_user(user)
+    extracted_meta = _extract_and_merge_topics(extracted_text, doc_title, known_topics, gemini=gemini)
+
+    old_path = doc.file_path
+    saved_path = safe_upload_path(UPLOADS_DIR, f"{user.id}_{uuid.uuid4().hex[:8]}", filename)
+    saved_path.write_bytes(raw_bytes)
+
+    doc.subject_id = subj.id
+    doc.module_name = category_label
+    doc.title = doc_title
+    doc.filename = filename
+    doc.file_type = file_type
+    doc.file_path = str(saved_path)
+    doc.file_blob = raw_bytes
+    doc.extracted_text = extracted_text
+    doc.extracted_chapters_json = json.dumps(extracted_meta["chapters"])
+    doc.extracted_topics_json = json.dumps(extracted_meta["topics"])
+    doc.word_count = len(extracted_text.split())
+    doc.page_count = page_count
+
+    sync_document_topics(db, subj.id, category_label, extracted_meta["topics"])
+    db.commit()
+    db.refresh(doc)
+
+    if old_path and old_path != str(saved_path):
+        try:
+            p = Path(old_path).resolve()
+            if str(p).startswith(str(UPLOADS_DIR.resolve())) and p.is_file():
+                p.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    data = _serialize_doc(doc, subj.name)
+    data["extracted_text"] = doc.extracted_text
+    return {"document": data}
 
 
 @router.post("/paste")
@@ -624,6 +711,101 @@ def create_notes_with_agent(
         "ai_provider": gen_res.get("ai_provider", "gemini"),
         "ai_error": gen_res.get("ai_error"),
         "document": saved_doc,
+    }
+
+
+@router.post("/generate-topics-pdf")
+def generate_pdf_from_topics(
+    payload: GenerateTopicsPdfRequest,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Generate a real downloadable PDF study booklet from user-supplied topic names and store it in Notes Library."""
+    raw_items: List[str] = list(payload.topics or [])
+    if payload.topics_text:
+        raw_items.extend(re.split(r"[\n,;]+", payload.topics_text))
+
+    clean_topics: List[str] = []
+    seen = set()
+    for item in raw_items:
+        t = item.strip()
+        if t and len(t) <= 100 and t.lower() not in seen:
+            seen.add(t.lower())
+            clean_topics.append(t)
+        if len(clean_topics) >= 15:
+            break
+
+    if not clean_topics:
+        raise HTTPException(status_code=400, detail="Please enter at least one topic name to generate a PDF.")
+
+    subj = _resolve_subject(db, user.id, payload.subject_id, payload.subject_name)
+    default_title = ", ".join(clean_topics[:3]) + ("..." if len(clean_topics) > 3 else "") + " – Study PDF"
+    doc_title = payload.title.strip() or default_title
+
+    gemini = get_gemini_for_user(user)
+    sec_res = gemini.generate_multi_topic_sections(
+        topics=clean_topics,
+        subject_name=subj.name,
+        style=payload.style,
+        instructions=payload.instructions.strip(),
+    )
+    sections = sec_res["sections"]
+
+    pdf_bytes = build_text_pdf_bytes(doc_title, sections)
+    slug = re.sub(r"[^A-Za-z0-9\-]+", "_", doc_title).strip("_")[:50] or "study_notes"
+    pdf_filename = f"{slug}.pdf"
+    saved_path = safe_upload_path(UPLOADS_DIR, f"{user.id}_{uuid.uuid4().hex[:8]}", pdf_filename)
+    saved_path.write_bytes(pdf_bytes)
+
+    extracted_text, page_count = extract_text_from_pdf_bytes(pdf_bytes)
+    section_headings = [sec_title for sec_title, _ in sections]
+    merged_topics = list(clean_topics)
+    for sh in section_headings:
+        if sh.lower() not in {t.lower() for t in merged_topics}:
+            merged_topics.append(sh)
+
+    category_label = (payload.module_name or "").strip() or subj.name
+    doc = models.Document(
+        user_id=user.id,
+        subject_id=subj.id,
+        module_name=category_label,
+        title=doc_title,
+        filename=pdf_filename,
+        file_type="pdf",
+        file_path=str(saved_path),
+        file_blob=pdf_bytes,
+        extracted_text=extracted_text,
+        extracted_chapters_json=json.dumps(section_headings),
+        extracted_topics_json=json.dumps(merged_topics[:30]),
+        word_count=len(extracted_text.split()),
+        page_count=page_count,
+    )
+    db.add(doc)
+    sync_document_topics(db, subj.id, category_label, merged_topics)
+    db.add(
+        models.StudySession(
+            user_id=user.id,
+            subject_id=subj.id,
+            activity_type="reading",
+            duration_minutes=12.0,
+            notes=f"Generated topic PDF: {doc.title}",
+        )
+    )
+    db.commit()
+    db.refresh(doc)
+
+    markdown_preview = "\n\n".join(
+        f"## {sec_title}\n" + "\n\n".join(paras) for sec_title, paras in sections
+    )
+
+    return {
+        "title": doc_title,
+        "subject_name": subj.name,
+        "topics": merged_topics,
+        "content": markdown_preview,
+        "ai_provider": sec_res.get("ai_provider", "gemini"),
+        "ai_error": sec_res.get("ai_error"),
+        "document": _serialize_doc(doc, subj.name),
     }
 
 

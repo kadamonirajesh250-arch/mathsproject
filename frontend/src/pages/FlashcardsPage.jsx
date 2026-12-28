@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Layers, Star, Download, ChevronLeft, ChevronRight, Sparkles, Trash2, RotateCw, Plus } from 'lucide-react'
 import { apiRequest, getDownloadUrl } from '../api/client'
 import ConfirmModal from '../components/ConfirmModal'
+import GooglePdfSearchBar from '../components/GooglePdfSearchBar'
 
 export default function FlashcardsPage({ preselectedDocId = null }) {
   const [cards, setCards] = useState([])
@@ -157,6 +158,15 @@ export default function FlashcardsPage({ preselectedDocId = null }) {
   return (
     <div>
       {message.text && <div className={`alert alert-${message.type}`}>{message.text}</div>}
+
+      <GooglePdfSearchBar
+        title="Search Any Subject for Google PDF Notes"
+        subtitle="Need reference PDFs before creating flashcards? Search any subject for direct Google PDF download links or auto-create a study PDF."
+        onDocumentCreated={async (doc) => {
+          await loadData()
+          if (doc?.id) setDocId(String(doc.id))
+        }}
+      />
 
       <div className="card" style={{ marginBottom: 20 }}>
         <div className="card-header">

@@ -7,40 +7,58 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
+load_dotenv(BASE_DIR / ".env")
+
+IS_VERCEL = bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV"))
+RUNTIME_DIR = Path("/tmp/study-buddy") if IS_VERCEL else BASE_DIR
+DATA_DIR = RUNTIME_DIR / "data"
 UPLOADS_DIR = DATA_DIR / "uploads"
 SAMPLES_DIR = DATA_DIR / "samples"
-EXPORTS_DIR = BASE_DIR / "exports"
+EXPORTS_DIR = RUNTIME_DIR / "exports"
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
 EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
-load_dotenv(BASE_DIR / ".env")
-
 DEFAULT_DB_PATH = DATA_DIR / "study_buddy.db"
-DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_DB_PATH.as_posix()}")
+DATABASE_URL = (
+    os.getenv("DATABASE_URL")
+    or os.getenv("POSTGRES_URL")
+    or os.getenv("POSTGRES_PRISMA_URL")
+    or ""
+).strip()
+if not DATABASE_URL or (IS_VERCEL and DATABASE_URL.startswith("sqlite:///./")):
+    DATABASE_URL = f"sqlite:///{DEFAULT_DB_PATH.as_posix()}"
 
-# Ensure relative sqlite paths resolve under BASE_DIR
+# Ensure relative sqlite paths resolve under RUNTIME_DIR
 if DATABASE_URL.startswith("sqlite:///./"):
     rel_path = DATABASE_URL.replace("sqlite:///./", "", 1)
-    abs_path = (BASE_DIR / rel_path).resolve()
+    abs_path = (RUNTIME_DIR / rel_path).resolve()
     abs_path.parent.mkdir(parents=True, exist_ok=True)
     DATABASE_URL = f"sqlite:///{abs_path.as_posix()}"
+elif DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
+elif DATABASE_URL.startswith("postgresql://") and "+" not in DATABASE_URL.split("://", 1)[0]:
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 
-engine = create_engine(
-    DATABASE_URL,
-    connect_args={"check_same_thread": False},
-    echo=False,
-)
+IS_SQLITE = DATABASE_URL.startswith("sqlite")
+IS_PERSISTENT_DB = not (IS_VERCEL and IS_SQLITE)
+engine_kwargs = {"echo": False}
+if IS_SQLITE:
+    engine_kwargs["connect_args"] = {"check_same_thread": False}
+else:
+    engine_kwargs["pool_pre_ping"] = True
+
+engine = create_engine(DATABASE_URL, **engine_kwargs)
 
 
-@event.listens_for(engine, "connect")
-def _set_sqlite_pragma(dbapi_connection, _connection_record):
-    cursor = dbapi_connection.cursor()
-    cursor.execute("PRAGMA foreign_keys=ON")
-    cursor.close()
+if IS_SQLITE:
+    @event.listens_for(engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -57,52 +75,62 @@ def get_db():
 
 
 def init_db():
-    """Create all tables and ensure default student, admin, and default subject workspace exist."""
+    """Create all tables, run safe migrations, and ensure default subjects exist."""
     from . import models  # noqa: F401
-    from .services.auth_service import ensure_default_subject, hash_password
+    from .services.auth_service import ensure_default_subject
 
     Base.metadata.create_all(bind=engine)
     # Safe migrations for existing SQLite databases
-    with engine.begin() as conn:
-        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(Users)")).fetchall()}
-        if "role" not in cols:
-            conn.execute(text("ALTER TABLE Users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'student'"))
-        if "is_active" not in cols:
-            conn.execute(text("ALTER TABLE Users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"))
-        if "session_expires_at" not in cols:
-            conn.execute(text("ALTER TABLE Users ADD COLUMN session_expires_at DATETIME"))
+    if engine.dialect.name == "sqlite":
+        with engine.begin() as conn:
+            cols = {row[1] for row in conn.execute(text("PRAGMA table_info(Users)")).fetchall()}
+            if "role" not in cols:
+                conn.execute(text("ALTER TABLE Users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'student'"))
+            if "is_active" not in cols:
+                conn.execute(text("ALTER TABLE Users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"))
+            if "session_expires_at" not in cols:
+                conn.execute(text("ALTER TABLE Users ADD COLUMN session_expires_at DATETIME"))
+            doc_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(Documents)")).fetchall()}
+            if "file_blob" not in doc_cols:
+                conn.execute(text("ALTER TABLE Documents ADD COLUMN file_blob BLOB"))
 
     db = SessionLocal()
     try:
-        student = db.query(models.User).filter(models.User.username == "student").first()
-        if not student:
-            student = models.User(
-                username="student",
-                name="Alex Student",
-                email="student@studybuddy.local",
-                role="student",
-                password_hash=hash_password("studybuddy123"),
-                daily_study_goal_hours=2.5,
-                preferred_theme="light",
-            )
-            db.add(student)
-            db.commit()
-            db.refresh(student)
+        # Remove any legacy admin accounts; normalize legacy 'student' role -> 'learner'
+        for adm in db.query(models.User).filter(models.User.role == "admin").all():
+            db.delete(adm)
+        db.query(models.User).filter(models.User.role == "student").update(
+            {"role": "learner"}, synchronize_session=False
+        )
 
-        admin = db.query(models.User).filter(models.User.username == "admin").first()
-        if not admin:
-            admin = models.User(
-                username="admin",
-                name="Study Buddy Admin",
-                email="admin@studybuddy.local",
-                role="admin",
-                password_hash=hash_password("admin123"),
-                daily_study_goal_hours=2.0,
-                preferred_theme="light",
-            )
-            db.add(admin)
-            db.commit()
-            db.refresh(admin)
+        # Remove legacy 10-module auto-seeded sample documents & core-syllabus AI topics
+        samples_prefix = str(SAMPLES_DIR.resolve())
+        legacy_docs = [
+            d for d in db.query(models.Document).all()
+            if d.file_path and str(Path(d.file_path).resolve()).startswith(samples_prefix)
+        ]
+        for ld in legacy_docs:
+            db.delete(ld)
+
+        db.query(models.Topic).filter(
+            models.Topic.is_core_syllabus == True,  # noqa: E712
+        ).delete(synchronize_session=False)
+
+        for subj in db.query(models.Subject).filter(models.Subject.name == "Artificial Intelligence").all():
+            has_docs = db.query(models.Document.id).filter(models.Document.subject_id == subj.id).first()
+            has_topics = db.query(models.Topic.id).filter(models.Topic.subject_id == subj.id).first()
+            if not has_docs and not has_topics:
+                has_general = (
+                    db.query(models.Subject.id)
+                    .filter(models.Subject.user_id == subj.user_id, models.Subject.name == "General")
+                    .first()
+                )
+                if not has_general:
+                    subj.name = "General"
+                    subj.description = "General study workspace for notes, PDFs, and topics across any subject."
+                else:
+                    db.delete(subj)
+        db.commit()
 
         for usr in db.query(models.User).all():
             ensure_default_subject(db, usr.id)

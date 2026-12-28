@@ -48,7 +48,15 @@ export async function apiRequest(path, options = {}) {
   if (res.status === 401) {
     // Allow auth screen to handle invalid/expired token
     const data = await res.json().catch(() => ({}));
-    const err = new Error(extractErrorMessage(data, "Authentication required"));
+    const msg = extractErrorMessage(data, "Authentication required");
+    const isAuthAttempt = path === "/api/auth/login" || path === "/api/auth/register";
+    if (!isAuthAttempt) {
+      setStoredToken("");
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("studybuddy:unauthorized", { detail: msg }));
+      }
+    }
+    const err = new Error(msg);
     err.status = 401;
     throw err;
   }

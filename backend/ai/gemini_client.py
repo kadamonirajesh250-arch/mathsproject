@@ -187,6 +187,80 @@ FORMATTING RULES:
             **({"ai_error": self.last_error} if self.last_error else {}),
         }
 
+    def generate_multi_topic_sections(
+        self,
+        topics: List[str],
+        subject_name: str = "General",
+        style: str = "comprehensive",
+        instructions: str = "",
+    ) -> Dict[str, Any]:
+        """Generate structured study sections for a list of topic names (for PDF generation)."""
+        clean_topics = [t.strip() for t in topics if t and t.strip()][:15]
+        if not clean_topics:
+            clean_topics = ["General Study Notes"]
+
+        style_guides = {
+            "comprehensive": "thorough explanations, key definitions, step-by-step mechanics, and a practical example",
+            "exam_prep": "high-yield exam points, core definitions, formulas/rules, comparisons, and common pitfalls",
+            "concise": "concise, bullet-style key facts and quick revision takeaways",
+            "beginner": "clear beginner-friendly explanations with simple everyday analogies",
+            "definitions": "precise definitions, key terminology, and core principles",
+        }
+        style_desc = style_guides.get(style, style_guides["comprehensive"])
+        topics_bullet = "\n".join(f"- {t}" for t in clean_topics)
+
+        prompt = f"""You are StudyBuddy's Note-Creation AI Agent.
+Create structured academic study material for a PDF booklet in "{subject_name or "General"}" covering ONLY these requested topics:
+{topics_bullet}
+
+Style: {style_desc}
+{f"Additional instructions: {instructions}" if instructions else ""}
+
+Return ONLY valid JSON with this exact schema (one entry per topic in the same order):
+{{
+  "sections": [
+    {{
+      "topic": "Exact topic name",
+      "paragraphs": [
+        "Clear definition and core explanation paragraph.",
+        "Key principles, steps, formulas, or mechanism paragraph.",
+        "Concrete example and exam takeaway paragraph."
+      ]
+    }}
+  ]
+}}
+"""
+        data = self._generate_json(prompt)
+        if isinstance(data, dict) and isinstance(data.get("sections"), list) and data["sections"]:
+            parsed_sections: List[Tuple[str, List[str]]] = []
+            for sec in data["sections"]:
+                t_name = str(sec.get("topic") or "").strip()
+                paras = [str(p).strip() for p in (sec.get("paragraphs") or []) if str(p).strip()]
+                if t_name and paras:
+                    parsed_sections.append((t_name, paras))
+            if parsed_sections:
+                return {"sections": parsed_sections, "ai_provider": "gemini"}
+
+        # Deterministic structured fallback when Gemini API key is unavailable
+        subj_label = subject_name or "General"
+        extra_line = f"Focus Note: {instructions}" if instructions else ""
+        fallback_sections: List[Tuple[str, List[str]]] = []
+        for idx, t in enumerate(clean_topics, start=1):
+            paras = [
+                f"{idx}. Overview & Definition: {t} is a core topic in {subj_label}. It defines the primary concepts, terminology, and foundational rules used to analyze problems in this area.",
+                f"Key Principles of {t}: Understand how {t} works step by step, the conditions under which it applies, and the main properties or relationships that distinguish it from related concepts in {subj_label}.",
+                f"Exam & Revision Checklist for {t}: Be able to define {t} concisely, recall key formulas or steps, and walk through at least one worked example from your coursework.",
+            ]
+            if extra_line:
+                paras.append(extra_line)
+            fallback_sections.append((t, paras))
+
+        return {
+            "sections": fallback_sections,
+            "ai_provider": "local-fallback",
+            **({"ai_error": self.last_error} if self.last_error else {}),
+        }
+
     # ------------------------------------------------------------------
     # 1. AI SUMMARIZER (11 formats)
     # ------------------------------------------------------------------
@@ -851,3 +925,293 @@ Metrics:
         if ai_out:
             return {"insight": ai_out, "ai_provider": "gemini"}
         return {"insight": "", "ai_provider": "local-fallback"}
+
+    # ------------------------------------------------------------------
+    # 7. HIGH-LEVEL CONCEPT NOTEBOOK (ADAPTIVE TO LEARNER PREFERENCES)
+    # ------------------------------------------------------------------
+    def _build_local_notebook(
+        self,
+        topic: str,
+        subject_name: str,
+        source_text: str,
+        preferences: Dict[str, Any],
+        instruction: str = "",
+        previous_sections: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        examples_level = int(preferences.get("real_world_examples", 4) or 4)
+        theory_level = int(preferences.get("theory_depth", 3) or 3)
+        simplicity = str(preferences.get("simplicity_level", "simple") or "simple")
+        style = str(preferences.get("learning_style", "analogies") or "analogies")
+        custom_pref = str(preferences.get("custom_instruction", "") or "").strip()
+
+        combined_note = f"{instruction} {custom_pref}".lower()
+        if any(k in combined_note for k in ("real world", "real-world", "example", "practical", "everyday")):
+            examples_level = min(5, max(examples_level, 5))
+        if any(k in combined_note for k in ("theory", "definition", "proof", "derivation", "formal", "deep")):
+            theory_level = min(5, max(theory_level, 5))
+        if any(k in combined_note for k in ("simple", "easy", "eli12", "beginner", "basic")):
+            simplicity = "eli12"
+
+        raw_sentences = [
+            s.strip()
+            for s in re.split(r"(?<=[.!?])\s+|\n+", source_text or "")
+            if len(s.strip()) > 30
+        ]
+        # Extract candidate key sub-concepts from source text or topic phrases
+        subtopics: List[str] = []
+        for s in raw_sentences:
+            heading_match = re.match(r"^(?:#{1,3}\s*)?([A-Z][A-Za-z0-9\s\-/]{3,45}):", s)
+            if heading_match:
+                cand = heading_match.group(1).strip()
+                if cand.lower() not in {x.lower() for x in subtopics}:
+                    subtopics.append(cand)
+        if not subtopics:
+            subtopics = [
+                f"Core Idea of {topic}",
+                f"How {topic} Works in Practice",
+                f"Key Principles & Relationships in {topic}",
+            ]
+
+        simplicity_tone = {
+            "eli12": "explained in everyday language with zero confusing jargon",
+            "simple": "explained clearly with intuition first and clean terminology",
+            "standard": "structured at college-level clarity linking intuition to formal rules",
+            "exam_ready": "focused on high-yield definitions, mechanisms, and exam keywords",
+        }.get(simplicity, "explained clearly with intuition first")
+
+        style_label = {
+            "analogies": "Everyday Analogies & Mental Pictures",
+            "step_by_step": "Step-by-Step Guided Breakdown",
+            "visual_mental_model": "Visual Mental Model & Flow",
+            "problem_first": "Problem-First Discovery",
+        }.get(style, "Everyday Analogies")
+
+        pref_note = f" Customized note: {instruction}." if instruction.strip() else ""
+
+        concept_cards: List[Dict[str, Any]] = []
+        for idx, sub in enumerate(subtopics[:4]):
+            excerpt = raw_sentences[idx] if idx < len(raw_sentences) else ""
+            simple_exp = (
+                f"{sub} is a key building block of {topic} in {subject_name}, {simplicity_tone}."
+                + (f" From your notes: {excerpt}" if excerpt else "")
+                + pref_note
+            )
+
+            rw_pool = [
+                f"Everyday Scenario ({sub}): Imagine organizing a busy traffic intersection or kitchen workflow where {sub} determines what moves first and avoids bottlenecks.",
+                f"Technology & Industry Use: Engineers apply {sub} inside mobile apps, sensors, and scheduling systems whenever {topic} needs predictable behavior.",
+                f"Hands-On Observation: Think of comparing how a bicycle gear or smartphone battery behaves under load—the same cause-and-effect pattern governs {sub}.",
+                f"Daily Decision Analogy: Just like budgeting monthly expenses before spending, {sub} sets boundaries so the rest of {topic} stays balanced.",
+                f"Case Study Application: In real {subject_name} projects, skipping {sub} causes silent errors later, whereas checking it upfront saves hours of debugging.",
+            ]
+            if custom_pref:
+                rw_pool[0] = f"Tailored Real-World Example ({custom_pref[:60]}): Applying {sub} directly shows how {topic} behaves in real situations rather than staying abstract."
+
+            theory_parts = [
+                f"Formal Principle: {sub} defines how inputs, states, and constraints interact within {topic}."
+            ]
+            if theory_level >= 3:
+                theory_parts.append(
+                    f"Mechanism & Structure: Under standard {subject_name} rules, {sub} links underlying variables so changes propagate consistently across the system."
+                )
+            if theory_level >= 4:
+                theory_parts.append(
+                    f"Theoretical Depth: Always check boundary conditions, assumptions, and conservation/invariance rules before applying {sub} in proofs or derivations."
+                )
+            if excerpt and theory_level >= 3:
+                theory_parts.append(f"Reference from Notes: {excerpt}")
+
+            concept_cards.append(
+                {
+                    "title": sub,
+                    "simple_explanation": simple_exp,
+                    "theory_deep_dive": " ".join(theory_parts),
+                    "real_world_examples": rw_pool[: max(1, min(5, examples_level))],
+                    "analogy": f"Think of {sub} like the traffic controller of {topic}: it decides the rules so every part works together smoothly.",
+                    "key_rule_or_formula": f"Core Rule #{idx + 1}: Identify what stays constant vs. what changes in {sub} before solving.",
+                }
+            )
+
+        walkthrough_steps = [
+            f"Step 1 — Spot the Goal: Read the problem on {topic} and identify what quantity or outcome is being asked.",
+            f"Step 2 — Connect Intuition ({style_label}): Map the scenario to a real-world picture so the direction of the answer makes sense.",
+            f"Step 3 — Apply the Principle: Use the core {subject_name} relationship for {subtopics[0]} and check units/assumptions.",
+            "Step 4 — Sanity Check: Verify whether the final answer fits extreme or everyday edge cases.",
+        ]
+
+        return {
+            "big_picture": {
+                "headline": f"Understanding {topic} Made Effortless",
+                "simple_summary": (
+                    f"{topic} ({subject_name}) is {simplicity_tone}. "
+                    f"Built with Real-World Examples level {examples_level}/5 and Theory Depth level {theory_level}/5."
+                    + (f" Adapted for your request: \"{instruction.strip()}\"" if instruction.strip() else "")
+                ),
+                "why_it_matters": f"Mastering {topic} unlocks harder {subject_name} chapters and helps you spot real-world patterns instantly instead of memorizing formulas blindly.",
+                "mental_model": f"Picture {topic} as a three-part cycle: Input/Trigger -> Core Rule ({subtopics[0]}) -> Observable Outcome.",
+            },
+            "concept_cards": concept_cards,
+            "worked_walkthrough": {
+                "scenario": f"A practical {subject_name} situation involving {topic}",
+                "steps": walkthrough_steps,
+                "takeaway": f"Always anchor {topic} in intuition first, then verify with formal rules.",
+            },
+            "common_mistakes": [
+                {
+                    "mistake": f"Memorizing {topic} steps without checking why each step holds.",
+                    "why_it_happens": "Jumping straight to formulas before building a mental model.",
+                    "fix": "Summarize the rule in one plain sentence before solving.",
+                },
+                {
+                    "mistake": "Ignoring units, edge cases, or initial assumptions.",
+                    "why_it_happens": "Rushing during exams or practice.",
+                    "fix": "Run a 10-second real-world sanity check on your answer.",
+                },
+            ],
+            "quick_check": [
+                {
+                    "question": f"In your own words, why does {subtopics[0]} matter inside {topic}?",
+                    "hint": "Connect it to one real-world analogy above.",
+                    "answer": f"It governs how components in {topic} respond to changes under {subject_name} rules.",
+                },
+                {
+                    "question": f"What happens if one core assumption of {topic} is violated?",
+                    "hint": "Think about boundary conditions from the Theory section.",
+                    "answer": "The simplified rule breaks down, so you must re-check constraints and apply the general principle.",
+                },
+            ],
+            "cheat_sheet": [
+                f"{topic} = intuition first + formal rule verification.",
+                f"Key pillar: {subtopics[0]}",
+                f"Style focus: {style_label} (Examples {examples_level}/5, Theory {theory_level}/5)",
+            ],
+        }
+
+    def generate_concept_notebook(
+        self,
+        topic: str,
+        subject_name: str = "General",
+        source_text: str = "",
+        preferences: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        prefs = preferences or {}
+        examples_level = int(prefs.get("real_world_examples", 4) or 4)
+        theory_level = int(prefs.get("theory_depth", 3) or 3)
+        simplicity = prefs.get("simplicity_level", "simple")
+        style = prefs.get("learning_style", "analogies")
+        custom_instruction = (prefs.get("custom_instruction") or "").strip()
+
+        prompt = f"""You are an elite, deeply engaging StudyBuddy Concept Notebook Architect.
+Create a HIGH-LEVEL interactive learning notebook to help a learner master "{topic}" (Subject: {subject_name}) easily and deeply.
+
+LEARNER PREFERENCES (STRICTLY FOLLOW THESE):
+- Real-world examples priority (1=minimal, 5=extensive everyday/industry examples): {examples_level}/5
+- Theory & formal depth (1=pure intuition, 5=rigorous principles/definitions/derivations): {theory_level}/5
+- Simplicity level: {simplicity} (eli12 | simple | standard | exam_ready)
+- Preferred learning style: {style}
+- Learner's personal instruction: {custom_instruction or "Make concepts crystal clear, intuitive, and memorable."}
+
+SOURCE NOTES CONTEXT (incorporate facts if relevant):
+{source_text[:10000] if source_text else "(No uploaded file provided — synthesize clear, accurate educational content.)"}
+
+Return ONLY valid JSON matching this exact structure:
+{{
+  "big_picture": {{
+    "headline": "engaging title",
+    "simple_summary": "2-3 crystal-clear sentences tailored to simplicity level",
+    "why_it_matters": "why this concept matters in real life and exams",
+    "mental_model": "a vivid mental picture or framework"
+  }},
+  "concept_cards": [
+    {{
+      "title": "Sub-concept name",
+      "simple_explanation": "clear intuitive explanation",
+      "theory_deep_dive": "formal theory/principle scaled to theory depth {theory_level}/5",
+      "real_world_examples": ["example 1", "example 2", "... provide {examples_level} concrete real-world examples"],
+      "analogy": "relatable analogy",
+      "key_rule_or_formula": "concise rule, equation, or takeaway"
+    }}
+  ],
+  "worked_walkthrough": {{
+    "scenario": "concrete problem or scenario",
+    "steps": ["Step 1: ...", "Step 2: ...", "Step 3: ..."],
+    "takeaway": "key insight from walkthrough"
+  }},
+  "common_mistakes": [
+    {{"mistake": "...", "why_it_happens": "...", "fix": "..."}}
+  ],
+  "quick_check": [
+    {{"question": "...", "hint": "...", "answer": "..."}}
+  ],
+  "cheat_sheet": ["bullet 1", "bullet 2", "bullet 3", "bullet 4"]
+}}
+Include 3 to 4 rich concept_cards and {max(1, min(5, examples_level))} real_world_examples per card.
+"""
+        data = self._generate_json(prompt)
+        if isinstance(data, dict) and data.get("concept_cards") and data.get("big_picture"):
+            return {"sections": data, "ai_provider": "gemini"}
+
+        sections = self._build_local_notebook(
+            topic=topic,
+            subject_name=subject_name,
+            source_text=source_text,
+            preferences=prefs,
+        )
+        return {
+            "sections": sections,
+            "ai_provider": "local-fallback",
+            **({"ai_error": self.last_error} if self.last_error else {}),
+        }
+
+    def refine_concept_notebook(
+        self,
+        topic: str,
+        subject_name: str,
+        current_sections: Dict[str, Any],
+        instruction: str,
+        preferences: Optional[Dict[str, Any]] = None,
+        source_text: str = "",
+    ) -> Dict[str, Any]:
+        prefs = preferences or {}
+        examples_level = int(prefs.get("real_world_examples", 4) or 4)
+        theory_level = int(prefs.get("theory_depth", 3) or 3)
+        simplicity = prefs.get("simplicity_level", "simple")
+        style = prefs.get("learning_style", "analogies")
+
+        prompt = f"""You are StudyBuddy's adaptive Concept Notebook Agent.
+A learner is reading their notebook on "{topic}" ({subject_name}) and asked you to MODIFY it based on their feedback:
+
+LEARNER FEEDBACK / REQUEST:
+"{instruction}"
+
+UPDATED PREFERENCES:
+- Real-world examples level: {examples_level}/5
+- Theory depth level: {theory_level}/5
+- Simplicity: {simplicity}
+- Style: {style}
+
+CURRENT NOTEBOOK JSON:
+{json.dumps(current_sections)[:9000]}
+
+SOURCE NOTES CONTEXT:
+{source_text[:4000] if source_text else "(None)"}
+
+Adapt and return the FULL updated notebook JSON with the same schema ("big_picture", "concept_cards", "worked_walkthrough", "common_mistakes", "quick_check", "cheat_sheet"), directly honoring the learner's feedback (for example adding more real-world examples, expanding theory, simplifying language, etc.). Return ONLY valid JSON.
+"""
+        data = self._generate_json(prompt)
+        if isinstance(data, dict) and data.get("concept_cards") and data.get("big_picture"):
+            return {"sections": data, "ai_provider": "gemini"}
+
+        sections = self._build_local_notebook(
+            topic=topic,
+            subject_name=subject_name,
+            source_text=source_text,
+            preferences=prefs,
+            instruction=instruction,
+            previous_sections=current_sections,
+        )
+        return {
+            "sections": sections,
+            "ai_provider": "local-fallback",
+            **({"ai_error": self.last_error} if self.last_error else {}),
+        }

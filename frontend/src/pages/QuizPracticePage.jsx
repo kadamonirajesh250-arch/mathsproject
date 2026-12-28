@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { CheckSquare, Clock, Play, CheckCircle2, XCircle, AlertTriangle, FileText } from 'lucide-react'
+import { CheckSquare, Clock, Play, CheckCircle2, XCircle, AlertTriangle, FileText, Eye, RotateCcw, History, Users } from 'lucide-react'
 import { apiRequest } from '../api/client'
+import GooglePdfSearchBar from '../components/GooglePdfSearchBar'
 
 const QUESTION_TYPES = [
   { id: 'mcq', label: 'Multiple Choice' },
@@ -10,7 +11,14 @@ const QUESTION_TYPES = [
   { id: 'match_following', label: 'Match the Following' },
 ]
 
-export default function QuizPracticePage({ preselectedDocId = null, weakTopicsMode = false, onResetWeakMode }) {
+export default function QuizPracticePage({
+  preselectedDocId = null,
+  weakTopicsMode = false,
+  onResetWeakMode,
+  retakeQuizId = null,
+  onClearRetake,
+  onOpenHistory,
+}) {
   const [documents, setDocuments] = useState([])
   const [history, setHistory] = useState([])
 
@@ -30,6 +38,8 @@ export default function QuizPracticePage({ preselectedDocId = null, weakTopicsMo
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [result, setResult] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [joinCodeInput, setJoinCodeInput] = useState('')
+  const [joiningClass, setJoiningClass] = useState(false)
   const [error, setError] = useState('')
   const [warning, setWarning] = useState('')
 
@@ -68,6 +78,46 @@ export default function QuizPracticePage({ preselectedDocId = null, weakTopicsMo
       if (onResetWeakMode) onResetWeakMode()
     }
   }, [weakTopicsMode])
+
+  const startRetakeQuiz = async (quizId) => {
+    if (!quizId) return
+    setLoading(true)
+    setError('')
+    setWarning('')
+    setResult(null)
+    setAnswers({})
+    try {
+      const res = await apiRequest(`/api/quiz/${quizId}`)
+      setActiveQuiz(res.quiz)
+      setElapsedSeconds(0)
+      setSecondsLeft(res.quiz.is_timed ? res.quiz.time_limit_seconds : 0)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const openHistoryReview = async (resultId) => {
+    setLoading(true)
+    setError('')
+    try {
+      const res = await apiRequest(`/api/quiz/results/${resultId}`)
+      setActiveQuiz({ id: res.result.quiz_id, title: res.result.title })
+      setResult(res.result)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (retakeQuizId) {
+      startRetakeQuiz(retakeQuizId)
+      if (onClearRetake) onClearRetake()
+    }
+  }, [retakeQuizId])
 
   useEffect(() => {
     if (!activeQuiz || result) return
@@ -187,10 +237,62 @@ export default function QuizPracticePage({ preselectedDocId = null, weakTopicsMo
     }))
   }
 
+  const handleJoinClassQuiz = async (e) => {
+    e.preventDefault()
+    const code = joinCodeInput.trim().toUpperCase()
+    if (!code) return
+    setJoiningClass(true)
+    setError('')
+    setWarning('')
+    setResult(null)
+    setAnswers({})
+    try {
+      const res = await apiRequest(`/api/educator/join/${encodeURIComponent(code)}`)
+      setActiveQuiz({
+        id: `class-${res.room.id}`,
+        title: `${res.room.title} (Class Code: ${res.room.join_code})`,
+        difficulty: res.room.subject_name,
+        question_count: res.questions.length,
+        is_timed: res.room.is_timed,
+        time_limit_seconds: res.room.time_limit_seconds,
+        questions: res.questions,
+        classJoinCode: res.room.join_code,
+        educatorName: res.room.educator_name,
+      })
+      setElapsedSeconds(0)
+      setSecondsLeft(res.room.is_timed ? res.room.time_limit_seconds : 0)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setJoiningClass(false)
+    }
+  }
+
   const handleSubmitQuiz = async () => {
     if (!activeQuiz) return
     setLoading(true)
     try {
+      if (activeQuiz.classJoinCode) {
+        const res = await apiRequest(`/api/educator/join/${activeQuiz.classJoinCode}/submit`, {
+          method: 'POST',
+          body: JSON.stringify({
+            answers,
+            time_spent_seconds: elapsedSeconds,
+          }),
+        })
+        const sub = res.submission
+        setResult({
+          title: `${sub.room_title} (Class Code: ${sub.join_code})`,
+          score_percent: sub.score_percent,
+          correct_answers: sub.correct_answers,
+          wrong_answers: sub.wrong_answers,
+          time_spent_seconds: sub.time_spent_seconds,
+          rank: sub.rank,
+          total_participants: sub.total_participants,
+          details: (sub.details || []).map((d, idx) => ({ ...d, id: d.question_id || idx })),
+        })
+        return
+      }
       const res = await apiRequest(`/api/quiz/${activeQuiz.id}/submit`, {
         method: 'POST',
         body: JSON.stringify({
@@ -232,6 +334,17 @@ export default function QuizPracticePage({ preselectedDocId = null, weakTopicsMo
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <GooglePdfSearchBar
+                title="Need a Subject PDF or Study Material? Search Google PDF Links"
+                subtitle="Search any subject to get direct Google PDF download links, or click Auto-Create PDF to generate notes for this quiz."
+                onDocumentCreated={async (doc) => {
+                  await loadSetup()
+                  if (doc?.id) {
+                    setSelectedDocIds((prev) => (prev.includes(doc.id) ? prev : [doc.id, ...prev]))
+                  }
+                }}
+              />
+
               {/* Step 1: Select Named Documents */}
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
@@ -414,29 +527,80 @@ export default function QuizPracticePage({ preselectedDocId = null, weakTopicsMo
             </div>
           </div>
 
-          <div className="card">
-            <div className="card-header">
-              <h3 className="card-title">Recent Quiz History ({history.length})</h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="card">
+              <div className="card-header">
+                <h3 className="card-title">
+                  <Users size={18} color="var(--primary)" /> Join Educator&apos;s Live Class Quiz
+                </h3>
+              </div>
+              <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0 }}>
+                Have a Class Join Code from your educator? Enter it here to take the live class quiz and submit your score to the class leaderboard.
+              </p>
+              <form onSubmit={handleJoinClassQuiz} style={{ display: 'flex', gap: 8 }}>
+                <input
+                  className="input"
+                  placeholder="Enter Class Code (e.g. AB12CD)"
+                  value={joinCodeInput}
+                  onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                  style={{ textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600 }}
+                  required
+                />
+                <button type="submit" className="btn btn-primary btn-sm" disabled={joiningClass || !joinCodeInput.trim()}>
+                  <Play size={14} /> {joiningClass ? 'Joining...' : 'Join Class'}
+                </button>
+              </form>
             </div>
-            {history.length === 0 ? (
-              <p style={{ color: 'var(--text-muted)' }}>Your completed quizzes, scores, and timings will appear here.</p>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 460, overflowY: 'auto' }}>
-                {history.map((h) => (
-                  <div key={h.result_id} style={{ padding: 12, borderRadius: 10, background: 'var(--surface-alt)', border: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>{h.title}</div>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                        {h.correct_answers}/{h.total_questions} correct • {Math.round(h.time_spent_seconds)}s
+
+            <div className="card">
+              <div className="card-header">
+                <h3 className="card-title">
+                  <History size={18} color="var(--accent)" /> Recent Quiz History ({history.length})
+                </h3>
+                {onOpenHistory && (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenHistory}>
+                    View Full History
+                  </button>
+                )}
+              </div>
+              {history.length === 0 ? (
+                <p style={{ color: 'var(--text-muted)' }}>Your completed quizzes, scores, and timings will appear here.</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 460, overflowY: 'auto' }}>
+                  {history.slice(0, 10).map((h) => (
+                    <div key={h.result_id} style={{ padding: 12, borderRadius: 10, background: 'var(--surface-alt)', border: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>{h.title}</div>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                          {h.correct_answers}/{h.total_questions} correct • {Math.round(h.time_spent_seconds)}s
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        <span className={`badge ${h.score_percent >= 75 ? 'badge-success' : h.score_percent >= 50 ? 'badge-warning' : 'badge-danger'}`}>
+                          {h.score_percent}%
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => openHistoryReview(h.result_id)}
+                          title="Review answers"
+                        >
+                          <Eye size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => startRetakeQuiz(h.quiz_id)}
+                          title="Retake quiz"
+                        >
+                          <RotateCcw size={13} />
+                        </button>
                       </div>
                     </div>
-                    <span className={`badge ${h.score_percent >= 75 ? 'badge-success' : h.score_percent >= 50 ? 'badge-warning' : 'badge-danger'}`}>
-                      {h.score_percent}%
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       ) : !result ? (
@@ -547,7 +711,10 @@ export default function QuizPracticePage({ preselectedDocId = null, weakTopicsMo
             <div>
               <h3 className="card-title">Quiz Results: {result.title}</h3>
               <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                Completed in {result.time_spent_seconds}s • Adaptive mastery &amp; spaced repetition updated!
+                Completed in {result.time_spent_seconds}s •{' '}
+                {result.rank
+                  ? `Submitted to Class Leaderboard — Rank #${result.rank} of ${result.total_participants}`
+                  : 'Adaptive mastery & spaced repetition updated!'}
               </span>
             </div>
             <button type="button" className="btn btn-primary" onClick={() => { setActiveQuiz(null); setResult(null) }}>

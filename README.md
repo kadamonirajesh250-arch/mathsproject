@@ -1,4 +1,4 @@
-# Study Buddy – AI-Powered Personal Study Assistant
+# StudyBuddy – Smart Student Learning and Academic Management System
 
 A full-stack educational web application built with **React.js + Recharts**, **Python FastAPI**, **SQLite**, **PyPDF**, **Google Gemini API**, and **Microsoft Power BI CSV Exports**.
 
@@ -28,7 +28,7 @@ cd study-buddy\frontend
 npm.cmd install
 npm.cmd run dev
 ```
-Open `http://localhost:5173` and click **Quick Demo Student Login** (`student` / `studybuddy123`) or create a new student account.
+Open `http://localhost:8000` (or `http://localhost:5173` in dev mode) and create a new student account or sign in.
 
 ## Microsoft Power BI Integration
 

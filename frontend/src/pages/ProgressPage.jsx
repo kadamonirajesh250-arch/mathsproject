@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { BarChart3, Sparkles, Download, Database, Flame, Clock } from 'lucide-react'
+import { BarChart3, Sparkles, Download, Database, Flame, Clock, Eye, CheckCircle2, XCircle, X } from 'lucide-react'
 import {
   ResponsiveContainer,
   LineChart,
@@ -28,6 +28,7 @@ const EXPORT_FILES = [
 export default function ProgressPage() {
   const [data, setData] = useState(null)
   const [exportStatus, setExportStatus] = useState('')
+  const [reviewDetail, setReviewDetail] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -53,6 +54,15 @@ export default function ProgressPage() {
     try {
       const res = await apiRequest('/api/analytics/exports')
       setExportStatus(`Exported ${res.files.length} files to ${res.exports_dir}`)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const handleOpenReview = async (resultId) => {
+    try {
+      const res = await apiRequest(`/api/quiz/results/${resultId}`)
+      setReviewDetail(res.result)
     } catch (err) {
       setError(err.message)
     }
@@ -251,6 +261,7 @@ export default function ProgressPage() {
                 <th>Score</th>
                 <th>Correct / Total</th>
                 <th>Completed At</th>
+                <th>Review</th>
               </tr>
             </thead>
             <tbody>
@@ -264,12 +275,63 @@ export default function ProgressPage() {
                   </td>
                   <td>{q.correct_answers} / {q.total_questions}</td>
                   <td>{new Date(q.completed_at).toLocaleString()}</td>
+                  <td>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleOpenReview(q.id)}>
+                      <Eye size={13} /> View
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
+
+      {reviewDetail && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setReviewDetail(null)}>
+          <div className="modal-card" style={{ maxWidth: 680, maxHeight: '85vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header" style={{ marginBottom: 14 }}>
+              <div>
+                <h3 style={{ fontSize: '1.05rem' }}>{reviewDetail.title}</h3>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                  Score: {reviewDetail.score_percent}% ({reviewDetail.correct_answers}/{reviewDetail.total_questions})
+                </span>
+              </div>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setReviewDetail(null)}>
+                <X size={14} />
+              </button>
+            </div>
+            {!reviewDetail.details?.length ? (
+              <p style={{ color: 'var(--text-muted)' }}>No per-question details saved for this quiz.</p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {reviewDetail.details.map((d, idx) => (
+                  <div
+                    key={d.id || idx}
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      background: d.is_correct ? 'var(--success-soft)' : 'var(--danger-soft)',
+                      border: `1px solid ${d.is_correct ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, marginBottom: 4 }}>
+                      {d.is_correct ? <CheckCircle2 size={16} color="var(--success)" /> : <XCircle size={16} color="var(--danger)" />}
+                      <span>Q{idx + 1}: {d.question_text}</span>
+                    </div>
+                    <div style={{ fontSize: '0.83rem' }}>
+                      <strong>Your answer:</strong> {typeof d.user_answer === 'object' ? JSON.stringify(d.user_answer) : (d.user_answer || '(No answer)')}
+                    </div>
+                    <div style={{ fontSize: '0.83rem' }}>
+                      <strong>Correct answer:</strong> {typeof d.correct_answer === 'object' ? JSON.stringify(d.correct_answer) : d.correct_answer}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

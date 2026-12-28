@@ -1,4 +1,4 @@
-"""FastAPI entry point for Study Buddy."""
+"""FastAPI entry point for StudyBuddy."""
 
 import os
 from contextlib import asynccontextmanager
@@ -8,18 +8,28 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .database import init_db
-from .routes import admin, analytics, auth, chat, flashcards, notes, planner, quiz
+from .database import IS_PERSISTENT_DB, init_db
+from .routes import analytics, auth, chat, educator, flashcards, notebooks, notes, planner, quiz
+
+
+_db_initialized = False
+
+
+def ensure_db_ready():
+    global _db_initialized
+    if not _db_initialized:
+        init_db()
+        _db_initialized = True
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    init_db()
+    ensure_db_ready()
     yield
 
 
 app = FastAPI(
-    title="Study Buddy – AI-Powered Personal Study Assistant",
+    title="StudyBuddy – Smart Student Learning and Academic Management System",
     version="1.1.0",
     lifespan=lifespan,
 )
@@ -27,6 +37,9 @@ app = FastAPI(
 extra_origins = [
     o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()
 ]
+for vercel_host in (os.getenv("VERCEL_URL"), os.getenv("VERCEL_PROJECT_PRODUCTION_URL")):
+    if vercel_host and vercel_host.strip():
+        extra_origins.append(f"https://{vercel_host.strip()}")
 
 app.add_middleware(
     CORSMiddleware,
@@ -47,6 +60,7 @@ app.add_middleware(
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
+    ensure_db_ready()
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
@@ -65,21 +79,26 @@ async def safe_unhandled_exception_handler(_request: Request, exc: Exception):
 
 
 app.include_router(auth.router)
-app.include_router(admin.router)
 app.include_router(notes.router)
 app.include_router(chat.router)
 app.include_router(planner.router)
 app.include_router(quiz.router)
 app.include_router(flashcards.router)
 app.include_router(analytics.router)
+app.include_router(notebooks.router)
+app.include_router(educator.router)
 
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "healthy", "app": "Study Buddy"}
+    return {
+        "status": "healthy",
+        "app": "StudyBuddy",
+        "persistent_storage": IS_PERSISTENT_DB,
+    }
 
 
-# Serve production frontend build with SPA fallback (supports /admin route)
+# Serve production frontend build with SPA fallback
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if FRONTEND_DIST.exists():
     assets_dir = FRONTEND_DIST / "assets"

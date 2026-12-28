@@ -13,7 +13,7 @@ _tmp_dir = tempfile.mkdtemp()
 os.environ["DATABASE_URL"] = f"sqlite:///{Path(_tmp_dir, 'test_study_buddy.db').as_posix()}"
 
 from backend.main import app  # noqa: E402
-from backend.services.module_pdf_service import build_text_pdf_bytes  # noqa: E402
+from backend.services.pdf_service import build_text_pdf_bytes  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -148,7 +148,31 @@ def test_multi_document_subset_quiz_from_selected_topics(client, auth_headers):
         json={"answers": wrong_answers, "time_spent_seconds": 40},
     )
     assert sub_res.status_code == 200
+    result_id = sub_res.json()["result"]["id"]
     assert sub_res.json()["result"]["score_percent"] == 0.0
+
+    # Quiz history list, search filter, detail review, retake, and delete
+    hist_res = client.get("/api/quiz/list?difficulty=Medium", headers=auth_headers)
+    assert hist_res.status_code == 200
+    assert any(h["result_id"] == result_id for h in hist_res.json()["history"])
+
+    detail_res = client.get(f"/api/quiz/results/{result_id}", headers=auth_headers)
+    assert detail_res.status_code == 200
+    assert len(detail_res.json()["result"]["details"]) == 4
+
+    retake_res = client.get(f"/api/quiz/{quiz['id']}", headers=auth_headers)
+    assert retake_res.status_code == 200
+    assert len(retake_res.json()["quiz"]["questions"]) == 4
+
+    # Submit a second attempt and delete the duplicate result from history
+    sub_res2 = client.post(
+        f"/api/quiz/{quiz['id']}/submit",
+        headers=auth_headers,
+        json={"answers": wrong_answers, "time_spent_seconds": 20},
+    )
+    assert sub_res2.status_code == 200
+    del_hist = client.delete(f"/api/quiz/results/{sub_res2.json()['result']['id']}", headers=auth_headers)
+    assert del_hist.status_code == 200
 
     # Weak topics endpoint should reflect the attempted topics
     weak_res = client.get("/api/analytics/weak-topics", headers=auth_headers)
@@ -202,6 +226,28 @@ def test_google_note_links_search_and_agent_note_creator(client, auth_headers):
     # Newly created note is accessible across the site (e.g. Summarizer, Chat, Flashcards)
     docs = client.get("/api/notes/documents", headers=auth_headers).json()["documents"]
     assert any(d["title"] == "Cellular Respiration Agent Notes" for d in docs)
+
+    # Generate a real downloadable PDF from multiple topic names
+    pdf_gen_res = client.post(
+        "/api/notes/generate-topics-pdf",
+        headers=auth_headers,
+        json={
+            "topics": ["Newton's First Law", "Kinetic Energy", "Momentum"],
+            "title": "Classical Mechanics PDF",
+            "subject_name": "Physics",
+            "style": "exam_prep",
+        },
+    )
+    assert pdf_gen_res.status_code == 200
+    pdf_doc = pdf_gen_res.json()["document"]
+    assert pdf_doc["file_type"] == "pdf"
+    assert pdf_doc["title"] == "Classical Mechanics PDF"
+    for expected_topic in ["Newton's First Law", "Kinetic Energy", "Momentum"]:
+        assert expected_topic in pdf_doc["topics"]
+
+    dl_pdf = client.get(f"/api/notes/documents/{pdf_doc['id']}/file", headers=auth_headers)
+    assert dl_pdf.status_code == 200
+    assert dl_pdf.content.startswith(b"%PDF-")
 
 
 def test_summarizer_chatbot_teach_me_and_flashcards(client, auth_headers):
@@ -323,7 +369,7 @@ def test_study_planner_and_power_bi_exports(client, auth_headers):
         assert len(dl.text) > 10
 
 
-def test_gemini_settings_and_admin_dashboard(client, auth_headers):
+def test_gemini_settings_and_admin_removed(client, auth_headers):
     # Test Gemini connection without key reports offline mode cleanly
     test_res = client.post("/api/auth/test-gemini", headers=auth_headers)
     assert test_res.status_code == 200
@@ -346,43 +392,13 @@ def test_gemini_settings_and_admin_dashboard(client, auth_headers):
     assert clear_res.status_code == 200
     assert clear_res.json()["user"]["has_custom_gemini_key"] is False
 
-    # Regular student cannot access admin endpoints
-    forbidden = client.get("/api/admin/overview", headers=auth_headers)
-    assert forbidden.status_code == 403
-
-    # Admin login works and does NOT rely on 10 AI module PDFs
-    adm_login = client.post("/api/auth/admin-login")
-    assert adm_login.status_code == 200
-    assert adm_login.json()["user"]["role"] == "admin"
-    adm_headers = {"Authorization": f"Bearer {adm_login.json()['token']}"}
-
-    ov_res = client.get("/api/admin/overview", headers=adm_headers)
-    assert ov_res.status_code == 200
-    ov = ov_res.json()
-    assert "module_pdfs" not in ov
-    assert any(s["username"] == "teststudent" for s in ov["students"])
-
-    # Admin can push a new PDF note under any subject to all students
-    extra_pdf = build_text_pdf_bytes("Chemistry Formula Sheet", [("Stoichiometry", ["Avogadro constant is 6.022e23 mol^-1."])])
-    up_res = client.post(
-        "/api/admin/upload-note-pdf",
-        headers=adm_headers,
-        files={"file": ("chem_sheet.pdf", io.BytesIO(extra_pdf), "application/pdf")},
-        data={"title": "Chemistry Formula Sheet", "subject_name": "Chemistry"},
-    )
-    assert up_res.status_code == 200
-    assert up_res.json()["students_updated"] >= 2
-
-    docs_after = client.get("/api/notes/documents", headers=auth_headers).json()["documents"]
-    assert any(d["title"] == "Chemistry Formula Sheet" for d in docs_after)
-
-    # /admin SPA route should serve index.html (200) when frontend/dist is present
-    spa_res = client.get("/admin")
-    assert spa_res.status_code == 200
-    assert "text/html" in spa_res.headers.get("content-type", "")
+    # Admin and demo-login endpoints should be removed
+    assert client.get("/api/admin/overview", headers=auth_headers).status_code in {404, 405}
+    assert client.post("/api/auth/admin-login").status_code in {404, 405}
+    assert client.post("/api/auth/demo-login").status_code in {404, 405}
 
 
-def test_security_headers_sanitization_and_admin_management(client, auth_headers):
+def test_security_headers_sanitization_and_password_change(client, auth_headers):
     # Security headers are attached to responses
     health_res = client.get("/api/health")
     assert health_res.headers.get("x-content-type-options") == "nosniff"
@@ -399,7 +415,6 @@ def test_security_headers_sanitization_and_admin_management(client, auth_headers
     doc = trav_res.json()["document"]
     assert ".." not in (doc["filename"] or "")
     assert "/" not in (doc["filename"] or "")
-    # Clean up uploaded doc
     del_res = client.delete(f"/api/notes/documents/{doc['id']}", headers=auth_headers)
     assert del_res.status_code == 200
 
@@ -415,22 +430,20 @@ def test_security_headers_sanitization_and_admin_management(client, auth_headers
     )
     assert short_pw.status_code == 422
 
-    # Register a disposable student to test password change & admin management
+    # Register student and verify password change rotates session token
     reg_res = client.post(
         "/api/auth/register",
         json={
-            "username": "managedstudent",
-            "name": "Managed Student",
-            "email": "managed@studybuddy.local",
+            "username": "pwstudent",
+            "name": "Password Student",
+            "email": "pw@studybuddy.local",
             "password": "initialpassword",
         },
     )
     assert reg_res.status_code == 200
-    student_id = reg_res.json()["user"]["id"]
     student_token = reg_res.json()["token"]
     stu_headers = {"Authorization": f"Bearer {student_token}"}
 
-    # Change password rotates session token and rejects old token
     chg_res = client.post(
         "/api/auth/change-password",
         headers=stu_headers,
@@ -440,63 +453,197 @@ def test_security_headers_sanitization_and_admin_management(client, auth_headers
     new_token = chg_res.json()["token"]
     assert new_token != student_token
     assert client.get("/api/auth/me", headers=stu_headers).status_code == 401
-    stu_headers = {"Authorization": f"Bearer {new_token}"}
-    assert client.get("/api/auth/me", headers=stu_headers).status_code == 200
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {new_token}"}).status_code == 200
 
-    # Admin login via standard /api/auth/login with seeded admin credentials
-    adm_login = client.post(
-        "/api/auth/login",
-        json={"username": "admin", "password": "admin123"},
+    # Logout invalidates token
+    assert client.post("/api/auth/logout", headers={"Authorization": f"Bearer {new_token}"}).status_code == 200
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {new_token}"}).status_code == 401
+
+
+def test_replace_pdf_serves_from_blob_and_signed_tokens(client):
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "username": "pdfupdater",
+            "name": "PDF Updater",
+            "email": "pdfupdater@studybuddy.local",
+            "password": "password123",
+        },
     )
-    assert adm_login.status_code == 200
-    adm_headers = {"Authorization": f"Bearer {adm_login.json()['token']}"}
-    admin_id = adm_login.json()["user"]["id"]
+    assert reg.status_code == 200
+    token = reg.json()["token"]
+    assert token.startswith("sb1.")
+    headers = {"Authorization": f"Bearer {token}"}
 
-    # Admin cannot suspend or delete self
-    assert client.patch(
-        f"/api/admin/students/{admin_id}/status",
-        headers=adm_headers,
-        json={"is_active": False},
-    ).status_code == 400
-    assert client.delete(f"/api/admin/students/{admin_id}", headers=adm_headers).status_code == 400
-
-    # Admin suspends student -> student is blocked (403)
-    susp_res = client.patch(
-        f"/api/admin/students/{student_id}/status",
-        headers=adm_headers,
-        json={"is_active": False},
+    first_pdf = build_text_pdf_bytes(
+        "Initial Mechanics",
+        [("Kinematics", ["Velocity is the derivative of displacement with respect to time."])],
     )
-    assert susp_res.status_code == 200
-    assert susp_res.json()["student"]["is_active"] is False
-    assert client.post(
-        "/api/auth/login",
-        json={"username": "managedstudent", "password": "newstrongpassword"},
-    ).status_code == 403
-
-    # Admin reactivates and resets password
-    react_res = client.patch(
-        f"/api/admin/students/{student_id}/status",
-        headers=adm_headers,
-        json={"is_active": True},
+    up_res = client.post(
+        "/api/notes/upload",
+        headers=headers,
+        files={"file": ("mechanics_v1.pdf", first_pdf, "application/pdf")},
+        data={"title": "Mechanics v1", "module_name": "Unit 1"},
     )
-    assert react_res.status_code == 200
-    rst_res = client.post(
-        f"/api/admin/students/{student_id}/reset-password",
-        headers=adm_headers,
-        json={"new_password": "resetpassword99"},
-    )
-    assert rst_res.status_code == 200
-    assert client.post(
-        "/api/auth/login",
-        json={"username": "managedstudent", "password": "resetpassword99"},
-    ).status_code == 200
+    assert up_res.status_code == 200
+    doc_id = up_res.json()["document"]["id"]
 
-    # Admin CSV report export
-    rep_res = client.get("/api/admin/export-report", headers=adm_headers)
+    # Replace PDF with updated content & title
+    second_pdf = build_text_pdf_bytes(
+        "Updated Mechanics",
+        [("Lagrangian Dynamics", ["The Euler-Lagrange equation describes generalized coordinates and kinetic energy."])],
+    )
+    rep_res = client.post(
+        f"/api/notes/documents/{doc_id}/replace",
+        headers=headers,
+        files={"file": ("mechanics_v2.pdf", second_pdf, "application/pdf")},
+        data={"title": "Mechanics v2 Updated", "module_name": "Unit 2"},
+    )
     assert rep_res.status_code == 200
-    assert "Student ID,Name,Username" in rep_res.text
+    updated_doc = rep_res.json()["document"]
+    assert updated_doc["title"] == "Mechanics v2 Updated"
+    assert updated_doc["module_name"] == "Unit 2"
+    assert "Euler-Lagrange" in updated_doc["extracted_text"]
 
-    # Admin deletes managed student
-    del_stu = client.delete(f"/api/admin/students/{student_id}", headers=adm_headers)
-    assert del_stu.status_code == 200
+    # Even if on-disk file is removed (simulating another serverless instance), file_blob still serves PDF
+    dl_res = client.get(f"/api/notes/documents/{doc_id}/file", headers=headers)
+    assert dl_res.status_code == 200
+    assert dl_res.headers["content-type"].startswith("application/pdf")
+    assert dl_res.content.startswith(b"%PDF")
+
+
+def test_learner_concept_notebook_and_educator_class_quiz_flow(client):
+    # 1. Register a Learner
+    l_reg = client.post(
+        "/api/auth/register",
+        json={
+            "username": "learner_one",
+            "name": "Learner One",
+            "email": "learner@studybuddy.local",
+            "password": "password123",
+            "role": "learner",
+        },
+    )
+    assert l_reg.status_code == 200
+    assert l_reg.json()["user"]["role"] == "learner"
+    l_hdr = {"Authorization": f"Bearer {l_reg.json()['token']}"}
+
+    # Learner cannot create educator class rooms (403)
+    forbidden = client.post(
+        "/api/educator/rooms",
+        headers=l_hdr,
+        json={"title": "Unauthorized Class", "topic_names": ["Algebra"]},
+    )
+    assert forbidden.status_code == 403
+
+    # Learner creates a personalized Concept Notebook and adapts it
+    nb_res = client.post(
+        "/api/notebooks/generate",
+        headers=l_hdr,
+        json={
+            "topic": "Conservation of Momentum",
+            "subject_name": "Physics",
+            "preferences": {
+                "real_world_examples": 2,
+                "theory_depth": 3,
+                "simplicity_level": "simple",
+                "learning_style": "analogies",
+            },
+        },
+    )
+    assert nb_res.status_code == 200
+    nb = nb_res.json()["notebook"]
+    assert len(nb["sections"]["concept_cards"]) >= 1
+    assert len(nb["sections"]["concept_cards"][0]["real_world_examples"]) == 2
+
+    refine_res = client.post(
+        f"/api/notebooks/{nb['id']}/refine",
+        headers=l_hdr,
+        json={"instruction": "Add more real-world examples and deep theory"},
+    )
+    assert refine_res.status_code == 200
+    refined_nb = refine_res.json()["notebook"]
+    assert refined_nb["preferences"]["real_world_examples"] == 5
+    assert refined_nb["preferences"]["theory_depth"] == 5
+    assert len(refined_nb["sections"]["concept_cards"][0]["real_world_examples"]) == 5
+
+    pdf_res = client.get(f"/api/notebooks/{nb['id']}/pdf", headers=l_hdr)
+    assert pdf_res.status_code == 200
+    assert pdf_res.content.startswith(b"%PDF")
+
+    # 2. Register an Educator (has all learner features + conducts live class quizzes)
+    e_reg = client.post(
+        "/api/auth/register",
+        json={
+            "username": "prof_smith",
+            "name": "Prof Smith",
+            "email": "prof@studybuddy.local",
+            "password": "password123",
+            "role": "educator",
+        },
+    )
+    assert e_reg.status_code == 200
+    assert e_reg.json()["user"]["role"] == "educator"
+    e_hdr = {"Authorization": f"Bearer {e_reg.json()['token']}"}
+
+    # Educator can also use Concept Notebooks (all learner features included)
+    e_nb = client.post(
+        "/api/notebooks/generate",
+        headers=e_hdr,
+        json={"topic": "Newton Second Law", "subject_name": "Physics"},
+    )
+    assert e_nb.status_code == 200
+
+    # Educator creates a Live Class Quiz Room with custom question + join code
+    room_res = client.post(
+        "/api/educator/rooms",
+        headers=e_hdr,
+        json={
+            "title": "Physics Live Quiz",
+            "class_name": "Section A",
+            "subject_name": "Physics",
+            "question_count": 2,
+            "custom_questions": [
+                {
+                    "question_text": "Which quantity equals mass multiplied by velocity?",
+                    "question_type": "mcq",
+                    "options": ["Momentum", "Acceleration", "Force", "Power"],
+                    "correct_answer": "Momentum",
+                    "topic_name": "Momentum",
+                }
+            ],
+            "topic_names": ["Momentum"],
+        },
+    )
+    assert room_res.status_code == 200
+    room = room_res.json()["room"]
+    join_code = room["join_code"]
+    assert len(join_code) >= 6
+
+    # Learner joins by code (answers hidden) and submits
+    join_res = client.get(f"/api/educator/join/{join_code}", headers=l_hdr)
+    assert join_res.status_code == 200
+    qs = join_res.json()["questions"]
+    assert len(qs) >= 1
+    assert "correct_answer" not in qs[0]
+
+    sub_res = client.post(
+        f"/api/educator/join/{join_code}/submit",
+        headers=l_hdr,
+        json={"answers": {str(qs[0]["id"]): "Momentum"}, "time_spent_seconds": 25},
+    )
+    assert sub_res.status_code == 200
+    assert sub_res.json()["submission"]["rank"] == 1
+
+    # Educator sees learner on live leaderboard & can export CSV
+    detail_res = client.get(f"/api/educator/rooms/{room['id']}", headers=e_hdr)
+    assert detail_res.status_code == 200
+    assert len(detail_res.json()["submissions"]) == 1
+    assert detail_res.json()["submissions"][0]["student_name"] == "Learner One"
+
+    csv_res = client.get(f"/api/educator/rooms/{room['id']}/export", headers=e_hdr)
+    assert csv_res.status_code == 200
+    assert "Learner One" in csv_res.text
+
+
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   Upload,
   FileText,
@@ -15,6 +15,7 @@ import {
   X,
   CheckSquare,
   Globe,
+  RefreshCw,
 } from 'lucide-react'
 import { apiRequest, getDownloadUrl } from '../api/client'
 import MarkdownBlock from '../components/MarkdownBlock'
@@ -36,10 +37,20 @@ export default function NotesLibraryPage({
   const [searchQuery, setSearchQuery] = useState('')
   const [filterSubjectId, setFilterSubjectId] = useState('')
   const [selectedDoc, setSelectedDoc] = useState(null)
+  const [showPdfPreview, setShowPdfPreview] = useState(false)
+  const fileInputRef = useRef(null)
 
   // Inline rename state
   const [renamingId, setRenamingId] = useState(null)
   const [renameValue, setRenameValue] = useState('')
+
+  // Update / Replace PDF modal state
+  const [editingDoc, setEditingDoc] = useState(null)
+  const [editTitle, setEditTitle] = useState('')
+  const [editSubjectId, setEditSubjectId] = useState('')
+  const [editModuleName, setEditModuleName] = useState('')
+  const [editFile, setEditFile] = useState(null)
+  const [updatingDoc, setUpdatingDoc] = useState(false)
 
   // Upload / Paste state
   const [uploadMode, setUploadMode] = useState('file') // file | paste
@@ -57,8 +68,9 @@ export default function NotesLibraryPage({
   const [linksSearchedTopic, setLinksSearchedTopic] = useState('')
   const [searchingLinks, setSearchingLinks] = useState(false)
 
-  // AI Agent Note Creator
-  const [agentTopic, setAgentTopic] = useState('')
+  // Topic-to-PDF Generator & AI Note Creator
+  const [agentTopicInput, setAgentTopicInput] = useState('')
+  const [agentTopicsList, setAgentTopicsList] = useState([])
   const [agentTitle, setAgentTitle] = useState('')
   const [agentSubjectName, setAgentSubjectName] = useState('General')
   const [agentStyle, setAgentStyle] = useState('comprehensive')
@@ -70,11 +82,13 @@ export default function NotesLibraryPage({
   const [confirmDeleteDoc, setConfirmDeleteDoc] = useState(null)
   const [message, setMessage] = useState({ type: '', text: '' })
 
-  const fetchAll = async () => {
+  const fetchAll = async (overrideFilters = null) => {
     try {
+      const qVal = overrideFilters ? overrideFilters.q : searchQuery
+      const subjVal = overrideFilters ? overrideFilters.subjectId : filterSubjectId
       const params = new URLSearchParams()
-      if (searchQuery.trim()) params.set('q', searchQuery.trim())
-      if (filterSubjectId) params.set('subject_id', filterSubjectId)
+      if (qVal.trim()) params.set('q', qVal.trim())
+      if (subjVal) params.set('subject_id', subjVal)
 
       const [ctxRes, docsRes] = await Promise.all([
         apiRequest('/api/notes/syllabus'),
@@ -90,6 +104,20 @@ export default function NotesLibraryPage({
       setDocuments(docsRes.documents || [])
     } catch (err) {
       setMessage({ type: 'danger', text: err.message })
+    }
+  }
+
+  const revealStoredDocument = async (doc) => {
+    const clearSearch = Boolean(searchQuery.trim())
+    const clearSubject = Boolean(filterSubjectId && String(doc?.subject_id) !== String(filterSubjectId))
+    if (clearSearch) setSearchQuery('')
+    if (clearSubject) setFilterSubjectId('')
+    await fetchAll({
+      q: clearSearch ? '' : searchQuery,
+      subjectId: clearSubject ? '' : filterSubjectId,
+    })
+    if (doc?.id) {
+      await handleViewDoc(doc.id, doc.file_type === 'pdf')
     }
   }
 
@@ -115,13 +143,14 @@ export default function NotesLibraryPage({
 
       const res = await apiRequest('/api/notes/upload', { method: 'POST', body: form })
       setFile(null)
+      if (fileInputRef.current) fileInputRef.current.value = ''
       setTitle('')
       setCategoryTag('')
       setMessage({
         type: 'success',
         text: `Stored "${res.document.title}"! Extracted ${res.document.topics?.length || 0} topic(s) now accessible across Quizzes, Flashcards, Chat & Planner.`,
       })
-      await fetchAll()
+      await revealStoredDocument(res.document)
     } catch (err) {
       setMessage({ type: 'danger', text: err.message })
     } finally {
@@ -150,7 +179,7 @@ export default function NotesLibraryPage({
         type: 'success',
         text: `Stored "${res.document.title}"! Extracted ${res.document.topics?.length || 0} topic(s) accessible across the entire site.`,
       })
-      await fetchAll()
+      await revealStoredDocument(res.document)
     } catch (err) {
       setMessage({ type: 'danger', text: err.message })
     } finally {
@@ -168,12 +197,64 @@ export default function NotesLibraryPage({
     }
   }
 
-  const handleViewDoc = async (docId) => {
+  const handleViewDoc = async (docId, preferPdfPreview = false) => {
     try {
       const res = await apiRequest(`/api/notes/documents/${docId}`)
       setSelectedDoc(res.document)
+      setShowPdfPreview(Boolean(preferPdfPreview && res.document?.file_type === 'pdf'))
     } catch (err) {
       setMessage({ type: 'danger', text: err.message })
+    }
+  }
+
+  const openUpdateDocModal = (doc) => {
+    setEditingDoc(doc)
+    setEditTitle(doc.title || '')
+    setEditSubjectId(String(doc.subject_id || ''))
+    setEditModuleName(doc.module_name || 'General')
+    setEditFile(null)
+  }
+
+  const handleUpdateDocument = async (e) => {
+    e.preventDefault()
+    if (!editingDoc) return
+    setUpdatingDoc(true)
+    setMessage({ type: '', text: '' })
+    try {
+      let updatedDoc
+      if (editFile) {
+        const form = new FormData()
+        form.append('file', editFile)
+        form.append('title', editTitle.trim() || editingDoc.title)
+        if (editSubjectId) form.append('subject_id', editSubjectId)
+        form.append('module_name', editModuleName.trim() || 'General')
+        const res = await apiRequest(`/api/notes/documents/${editingDoc.id}/replace`, {
+          method: 'POST',
+          body: form,
+        })
+        updatedDoc = res.document
+      } else {
+        const res = await apiRequest(`/api/notes/documents/${editingDoc.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            title: editTitle.trim() || editingDoc.title,
+            subject_id: editSubjectId ? Number(editSubjectId) : undefined,
+            module_name: editModuleName.trim() || 'General',
+          }),
+        })
+        updatedDoc = res.document
+      }
+      setEditingDoc(null)
+      setEditFile(null)
+      setMessage({
+        type: 'success',
+        text: `Updated "${updatedDoc.title}"! Changes and extracted topics are now live across the workspace.`,
+      })
+      await revealStoredDocument(updatedDoc)
+    } catch (err) {
+      setMessage({ type: 'danger', text: err.message })
+    } finally {
+      setUpdatingDoc(false)
     }
   }
 
@@ -230,36 +311,72 @@ export default function NotesLibraryPage({
     }
   }
 
-  const handleAgentCreateNotes = async (e) => {
+  const addAgentTopic = (rawVal) => {
+    const parts = (rawVal ?? agentTopicInput)
+      .split(/[\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (!parts.length) return
+    setAgentTopicsList((prev) => {
+      const seen = new Set(prev.map((x) => x.toLowerCase()))
+      const next = [...prev]
+      for (const p of parts) {
+        if (!seen.has(p.toLowerCase())) {
+          seen.add(p.toLowerCase())
+          next.push(p)
+        }
+      }
+      return next.slice(0, 15)
+    })
+    if (rawVal === undefined) setAgentTopicInput('')
+  }
+
+  const removeAgentTopic = (idx) => {
+    setAgentTopicsList((prev) => prev.filter((_, i) => i !== idx))
+  }
+
+  const handleGenerateTopicsPdf = async (e) => {
     e.preventDefault()
-    if (!agentTopic.trim()) return
+    const combined = [...agentTopicsList]
+    if (agentTopicInput.trim()) {
+      for (const p of agentTopicInput.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean)) {
+        if (!combined.some((x) => x.toLowerCase() === p.toLowerCase())) {
+          combined.push(p)
+        }
+      }
+    }
+    if (!combined.length) {
+      setMessage({ type: 'warning', text: 'Please enter at least one topic name to generate your PDF.' })
+      return
+    }
     setAgentLoading(true)
     setMessage({ type: '', text: '' })
     try {
-      const res = await apiRequest('/api/notes/agent-create', {
+      const res = await apiRequest('/api/notes/generate-topics-pdf', {
         method: 'POST',
         body: JSON.stringify({
-          topic: agentTopic.trim(),
-          title: agentTitle.trim() || `${agentTopic.trim()} – Study Notes`,
+          topics: combined,
+          title: agentTitle.trim(),
           subject_name: agentSubjectName.trim() || 'General',
           style: agentStyle,
           instructions: agentInstructions.trim(),
-          save_to_library: true,
         }),
       })
       setAgentPreview(res)
+      setAgentTopicsList(combined)
+      setAgentTopicInput('')
       if (res.ai_error) {
         setMessage({
           type: 'warning',
-          text: `Saved "${res.title}" in Offline Note Mode (${res.ai_error}). Add a Gemini API key in Settings for full AI-written notes.`,
+          text: `Generated PDF "${res.title}" in Offline Note Mode (${res.ai_error}). Saved in Stored Notes & ready to download or quiz!`,
         })
       } else {
         setMessage({
           type: 'success',
-          text: `AI Agent created and stored "${res.title}" in your Notes Library! Its topics are now ready for Quizzes, Flashcards, and Study Chat.`,
+          text: `Generated PDF "${res.title}" with ${res.topics?.length || combined.length} topic(s) and stored it in your Notes Library!`,
         })
       }
-      await fetchAll()
+      await revealStoredDocument(res.document)
     } catch (err) {
       setMessage({ type: 'danger', text: err.message })
     } finally {
@@ -291,7 +408,7 @@ export default function NotesLibraryPage({
           onClick={() => onChangeSubTab('search-create')}
         >
           <Globe size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-          Find Notes (Google Links) &amp; AI Note Creator
+          Find Notes (Google Links) &amp; Generate Topic PDF
         </button>
         <button
           type="button"
@@ -352,12 +469,12 @@ export default function NotesLibraryPage({
                       type="button"
                       className="btn btn-secondary"
                       onClick={() => {
-                        setAgentTopic(linkTopic.trim())
-                        setAgentTitle(`${linkTopic.trim()} – Study Notes`)
+                        addAgentTopic(linkTopic.trim())
+                        if (!agentTitle.trim()) setAgentTitle(`${linkTopic.trim()} – Study PDF`)
                         if (linkSubject.trim()) setAgentSubjectName(linkSubject.trim())
                       }}
                     >
-                      <Bot size={15} /> Create Notes with Agent Instead
+                      <Bot size={15} /> Add Topic to PDF Generator
                     </button>
                   )}
                 </div>
@@ -407,45 +524,66 @@ export default function NotesLibraryPage({
               )}
             </div>
 
-            {/* Option to Create Notes Using AI Agent */}
+            {/* Generate PDF from Topic Names */}
             <div className="card">
               <div className="card-header">
                 <div>
                   <h3 className="card-title">
-                    <Bot size={18} color="var(--accent)" /> Create Notes Using AI Agent
+                    <Bot size={18} color="var(--accent)" /> Generate PDF Notes From Topic Names
                   </h3>
                   <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                    Generate structured study notes on any topic and save them straight into your Notes Library.
+                    Enter one or more topic names — generates a real downloadable PDF booklet and stores it in your Notes Library.
                   </span>
                 </div>
               </div>
 
-              <form onSubmit={handleAgentCreateNotes} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <form onSubmit={handleGenerateTopicsPdf} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div>
-                  <label className="field-label">Topic to Generate Notes On</label>
-                  <input
-                    className="input"
-                    placeholder="e.g. Newton's Laws of Motion, Binary Search Trees..."
-                    value={agentTopic}
-                    onChange={(e) => {
-                      setAgentTopic(e.target.value)
-                      if (!agentTitle || agentTitle.endsWith('– Study Notes')) {
-                        setAgentTitle(e.target.value ? `${e.target.value} – Study Notes` : '')
-                      }
-                    }}
-                    required
-                  />
+                  <label className="field-label">Topic Names (comma or line separated, or click + Add)</label>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      className="input"
+                      placeholder="e.g. Photosynthesis, Cellular Respiration, Mitosis"
+                      value={agentTopicInput}
+                      onChange={(e) => setAgentTopicInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && agentTopicInput.trim()) {
+                          e.preventDefault()
+                          addAgentTopic()
+                        }
+                      }}
+                    />
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => addAgentTopic()}>
+                      <Plus size={14} /> Add
+                    </button>
+                  </div>
+                  {agentTopicsList.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                      {agentTopicsList.map((t, idx) => (
+                        <span key={idx} className="badge badge-primary" style={{ gap: 6 }}>
+                          {t}
+                          <button
+                            type="button"
+                            onClick={() => removeAgentTopic(idx)}
+                            style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, display: 'inline-flex' }}
+                            aria-label={`Remove ${t}`}
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <div>
-                    <label className="field-label">Note Name (Stored Title)</label>
+                    <label className="field-label">PDF Document Name (optional)</label>
                     <input
                       className="input"
-                      placeholder="Give this note a name..."
+                      placeholder="Auto-named from topics if blank"
                       value={agentTitle}
                       onChange={(e) => setAgentTitle(e.target.value)}
-                      required
                     />
                   </div>
                   <div>
@@ -496,7 +634,7 @@ export default function NotesLibraryPage({
                 </div>
 
                 <button className="btn btn-primary" type="submit" disabled={agentLoading}>
-                  <Sparkles size={16} /> {agentLoading ? 'Agent Creating Notes...' : 'Create & Save Notes to Library'}
+                  <Sparkles size={16} /> {agentLoading ? 'Generating PDF Notes...' : 'Generate & Save PDF Notes'}
                 </button>
               </form>
 
@@ -506,17 +644,27 @@ export default function NotesLibraryPage({
                     <div>
                       <strong>{agentPreview.title}</strong>
                       <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                        Saved under {agentPreview.subject_name} • Topics extracted &amp; ready across site
+                        Saved as PDF under {agentPreview.subject_name} • {agentPreview.document?.page_count || 1} page(s)
                       </div>
                     </div>
                     {agentPreview.document && (
-                      <button
-                        type="button"
-                        className="btn btn-success btn-sm"
-                        onClick={() => onQuizDocument && onQuizDocument(agentPreview.document.id)}
-                      >
-                        <CheckSquare size={14} /> Quiz This Note
-                      </button>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <a
+                          className="btn btn-secondary btn-sm"
+                          href={getDownloadUrl(`/api/notes/documents/${agentPreview.document.id}/file`)}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <Download size={14} /> Download PDF
+                        </a>
+                        <button
+                          type="button"
+                          className="btn btn-success btn-sm"
+                          onClick={() => onQuizDocument && onQuizDocument(agentPreview.document.id)}
+                        >
+                          <CheckSquare size={14} /> Quiz This PDF
+                        </button>
+                      </div>
                     )}
                   </div>
                   <div
@@ -624,6 +772,7 @@ export default function NotesLibraryPage({
                   <div>
                     <label className="field-label">Select PDF or TXT File (text-based PDFs)</label>
                     <input
+                      ref={fileInputRef}
                       className="input"
                       type="file"
                       accept=".pdf,.txt,.md"
@@ -691,6 +840,22 @@ export default function NotesLibraryPage({
                       </span>
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {selectedDoc.file_type === 'pdf' && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setShowPdfPreview((prev) => !prev)}
+                        >
+                          <Eye size={14} /> {showPdfPreview ? 'Show Text' : 'Preview PDF'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => openUpdateDocModal(selectedDoc)}
+                      >
+                        <RefreshCw size={14} /> Update PDF
+                      </button>
                       <a
                         className="btn btn-secondary btn-sm"
                         href={getDownloadUrl(`/api/notes/documents/${selectedDoc.id}/file`)}
@@ -738,20 +903,34 @@ export default function NotesLibraryPage({
                     </div>
                   )}
 
-                  <div
-                    style={{
-                      maxHeight: 260,
-                      overflowY: 'auto',
-                      padding: 12,
-                      background: 'var(--surface-alt)',
-                      borderRadius: 10,
-                      border: '1px solid var(--border)',
-                      whiteSpace: 'pre-wrap',
-                      fontSize: '0.85rem',
-                    }}
-                  >
-                    {selectedDoc.extracted_text}
-                  </div>
+                  {showPdfPreview && selectedDoc.file_type === 'pdf' ? (
+                    <iframe
+                      title={`PDF Preview - ${selectedDoc.title}`}
+                      src={getDownloadUrl(`/api/notes/documents/${selectedDoc.id}/file`)}
+                      style={{
+                        width: '100%',
+                        height: 360,
+                        border: '1px solid var(--border)',
+                        borderRadius: 10,
+                        background: '#ffffff',
+                      }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        maxHeight: 260,
+                        overflowY: 'auto',
+                        padding: 12,
+                        background: 'var(--surface-alt)',
+                        borderRadius: 10,
+                        border: '1px solid var(--border)',
+                        whiteSpace: 'pre-wrap',
+                        fontSize: '0.85rem',
+                      }}
+                    >
+                      {selectedDoc.extracted_text}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -856,8 +1035,11 @@ export default function NotesLibraryPage({
                     </div>
 
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button type="button" className="btn btn-secondary btn-sm" style={{ flex: 1 }} onClick={() => handleViewDoc(doc.id)}>
+                      <button type="button" className="btn btn-secondary btn-sm" style={{ flex: 1 }} onClick={() => handleViewDoc(doc.id, doc.file_type === 'pdf')}>
                         <Eye size={14} /> View
+                      </button>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => openUpdateDocModal(doc)} title="Update PDF / details">
+                        <RefreshCw size={14} />
                       </button>
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => onSelectDocForSummarizer(doc.id)} title="Summarize">
                         <Sparkles size={14} />
@@ -890,6 +1072,81 @@ export default function NotesLibraryPage({
         }}
         onCancel={() => setConfirmDeleteDoc(null)}
       />
+
+      {editingDoc && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => { if (!updatingDoc) { setEditingDoc(null); setEditFile(null) } }}
+        >
+          <div className="modal-card" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 style={{ margin: 0 }}>Update PDF / Document Details</h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => { setEditingDoc(null); setEditFile(null) }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateDocument} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div>
+                <label className="field-label">Document Name</label>
+                <input
+                  className="input"
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  required
+                />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label className="field-label">Subject</label>
+                  <select className="select" value={editSubjectId} onChange={(e) => setEditSubjectId(e.target.value)}>
+                    {subjects.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="field-label">Topic / Unit Tag</label>
+                  <input
+                    className="input"
+                    value={editModuleName}
+                    onChange={(e) => setEditModuleName(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="field-label">Replace PDF / TXT File (optional)</label>
+                <input
+                  className="input"
+                  type="file"
+                  accept=".pdf,.txt,.md"
+                  onChange={(e) => setEditFile(e.target.files?.[0] || null)}
+                />
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                  Leave empty to keep the current file and only update details.
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => { setEditingDoc(null); setEditFile(null) }}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={updatingDoc}>
+                  <RefreshCw size={14} /> {updatingDoc ? 'Updating...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
