@@ -223,6 +223,7 @@ def update_settings(
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    old_role = "educator" if getattr(user, "role", "learner") == "educator" else "learner"
     if payload.name is not None:
         clean_name = payload.name.strip()
         if not clean_name:
@@ -245,9 +246,22 @@ def update_settings(
         cleaned = payload.gemini_api_key.strip()
         user.gemini_api_key = cleaned if cleaned else None
 
+    new_role = "educator" if getattr(user, "role", "learner") == "educator" else "learner"
+    rotated_token = None
+    if new_role != old_role:
+        exp = _session_expiry()
+        rotated_token = create_session_token(
+            user.id, user.username, user.name, user.email, role=new_role, expires_at=exp
+        )
+        user.session_token = rotated_token
+        user.session_expires_at = exp
+
     db.commit()
     db.refresh(user)
-    return {"user": _user_payload(user)}
+    resp = {"user": _user_payload(user)}
+    if rotated_token:
+        resp["token"] = rotated_token
+    return resp
 
 
 @router.post("/test-gemini")

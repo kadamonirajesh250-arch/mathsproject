@@ -57,7 +57,7 @@ def generate_study_tasks(
             )
 
     if not normalized_topics:
-        for mod in (subjects_or_modules or ["Artificial Intelligence Revision"]):
+        for mod in (subjects_or_modules or ["General Study Revision"]):
             normalized_topics.append({"topic": f"{mod} Review", "module": mod, "priority": "Medium"})
 
     normalized_topics.sort(key=lambda x: priority_rank.get(x["priority"], 1))

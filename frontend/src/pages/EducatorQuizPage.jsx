@@ -439,7 +439,7 @@ export default function EducatorQuizPage() {
                     </button>
                     <button
                       type="button"
-                      className={`btn btn-sm ${activeRoomDetail.room.is_active ? 'btn-warning' : 'btn-success'}`}
+                      className={`btn btn-sm ${activeRoomDetail.room.is_active ? 'btn-danger' : 'btn-success'}`}
                       onClick={() => handleToggleActive(activeRoomDetail.room)}
                     >
                       <Power size={14} /> {activeRoomDetail.room.is_active ? 'Close Quiz' : 'Re-open Quiz'}
@@ -535,7 +535,7 @@ export default function EducatorQuizPage() {
                   </p>
                 ) : (
                   <div className="table-wrap">
-                    <table className="table">
+                    <table className="data-table">
                       <thead>
                         <tr>
                           <th>Rank</th>

@@ -101,6 +101,7 @@ export default function App() {
           method: 'PUT',
           body: JSON.stringify({ preferred_theme: next }),
         })
+        if (res.token) setStoredToken(res.token)
         setUser(res.user)
       } catch {
         // Ignore if offline
