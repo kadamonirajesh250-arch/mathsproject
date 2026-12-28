@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from .. import models
 from ..ai.gemini_client import GeminiService
-from ..database import get_db
+from ..database import IS_PERSISTENT_DB, get_db
 from ..services.auth_service import (
     create_session_token,
     ensure_default_subject,
@@ -93,6 +93,22 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
 
     existing = db.query(models.User).filter(models.User.username == username).first()
     if existing:
+        if not IS_PERSISTENT_DB and existing.password_hash == "__ephemeral__":
+            exp = _session_expiry()
+            existing.name = payload.name.strip()
+            if email:
+                existing.email = email
+            existing.password_hash = hash_password(payload.password)
+            token = create_session_token(
+                existing.id, existing.username, existing.name, existing.email, expires_at=exp
+            )
+            existing.session_token = token
+            existing.session_expires_at = exp
+            db.commit()
+            db.refresh(existing)
+            ensure_default_subject(db, existing.id)
+            seed_demo_analytics(db, existing.id)
+            return {"token": token, "user": _user_payload(existing)}
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username already exists.")
 
     exp = _session_expiry()
@@ -126,7 +142,19 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
     username = payload.username.strip().lower()
     user = db.query(models.User).filter(models.User.username == username).first()
-    if not user or not verify_password(payload.password, user.password_hash):
+    if not user:
+        detail = (
+            "Account not found on this temporary Vercel server instance. Please click 'Create Account' once (or connect a Postgres database on Vercel for permanent accounts)."
+            if not IS_PERSISTENT_DB
+            else "Invalid username or password."
+        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
+    if user.password_hash == "__ephemeral__":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This temporary server container does not store your password hash. Please click 'Create Account' once with your username & password to re-activate it here.",
+        )
+    if not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
     if not getattr(user, "is_active", True):
         raise HTTPException(

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from .. import models
 from ..ai.gemini_client import GeminiService
 from ..database import IS_PERSISTENT_DB, get_db
-from ..services.auth_service import ensure_default_subject, hash_password, verify_signed_session_token
+from ..services.auth_service import ensure_default_subject, verify_signed_session_token
 from ..services.sample_data_service import seed_demo_analytics
 
 _REVOKED_TOKENS: set[str] = set()
@@ -102,7 +102,7 @@ def get_current_user(
                 email=str(claims.get("email") or f"{uname}@studybuddy.local"),
                 role="student",
                 is_active=True,
-                password_hash=hash_password(raw_token[:24]),
+                password_hash="__ephemeral__",
                 session_token=raw_token,
                 session_expires_at=exp_dt,
                 daily_study_goal_hours=2.0,

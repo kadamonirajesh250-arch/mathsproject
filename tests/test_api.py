@@ -573,6 +573,24 @@ def test_concept_notebook_generation_refinement_and_pdf_export(client):
     assert pdf_res.status_code == 200
     assert pdf_res.content.startswith(b"%PDF")
 
+    # Verify mixed-case username registration & login round-trip
+    mx_reg = client.post(
+        "/api/auth/register",
+        json={
+            "username": "MixedCaseUser",
+            "name": "Mixed User",
+            "email": "",
+            "password": "MyPassword99",
+        },
+    )
+    assert mx_reg.status_code == 200
+    mx_login = client.post(
+        "/api/auth/login",
+        json={"username": "  MixedCaseUser  ", "password": "MyPassword99"},
+    )
+    assert mx_login.status_code == 200
+    assert mx_login.json()["user"]["username"] == "mixedcaseuser"
+
 
 
 
