@@ -9,6 +9,7 @@ from .. import models
 from ..ai.gemini_client import GeminiService
 from ..database import IS_PERSISTENT_DB, get_db
 from ..services.auth_service import ensure_default_subject, hash_password, verify_signed_session_token
+from ..services.sample_data_service import load_sample_notes_for_user
 
 _REVOKED_TOKENS: set[str] = set()
 
@@ -111,6 +112,7 @@ def get_current_user(
             db.commit()
             db.refresh(new_user)
             ensure_default_subject(db, new_user.id)
+            load_sample_notes_for_user(db, new_user.id)
             return new_user
 
     raise HTTPException(

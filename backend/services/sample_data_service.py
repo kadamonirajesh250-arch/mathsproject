@@ -1,13 +1,12 @@
-"""Starter multi-subject PDF documents and demo analytics loader."""
+"""Pre-loaded 20 versatile multi-subject uploaded PDF study documents and optional demo analytics."""
 
 import json
 import re
-import uuid
 from datetime import datetime, timedelta, timezone
+from typing import List, Tuple
 from sqlalchemy.orm import Session
 
 from .. import models
-from ..ai.gemini_client import GeminiService
 from ..database import UPLOADS_DIR
 from .adaptive_service import compute_revision_status, get_or_create_topic
 from .auth_service import ensure_default_subject
@@ -21,117 +20,302 @@ from .pdf_service import (
 
 VERSATILE_SAMPLE_NOTES = [
     {
-        "subject": "Physics",
-        "color": "#0d9488",
-        "module_name": "Classical Mechanics",
-        "title": "Classical Mechanics & Newton's Laws",
-        "sections": [
-            (
-                "Newton's Three Laws of Motion",
-                [
-                    "First Law (Inertia): An object remains at rest or in uniform straight-line motion unless acted upon by a net external force.",
-                    "Second Law (F = ma): Net force equals mass multiplied by acceleration, determining how velocity changes over time.",
-                    "Third Law (Action-Reaction): Every force exerted by body A on body B produces an equal and opposite force from body B on body A.",
-                ],
-            ),
-            (
-                "Work, Energy & Conservation Laws",
-                [
-                    "Kinetic Energy is KE = (1/2)mv^2 and Gravitational Potential Energy near Earth is PE = mgh.",
-                    "Conservation of Mechanical Energy: Without non-conservative forces like friction, total mechanical energy KE + PE stays constant.",
-                    "Conservation of Linear Momentum: Total momentum p = mv of an isolated system remains conserved during collisions.",
-                ],
-            ),
-        ],
-    },
-    {
         "subject": "Computer Science",
         "color": "#0284c7",
         "module_name": "Algorithms & Search",
         "title": "Graph Search & A* Algorithms",
-        "sections": [
-            (
-                "Uninformed Search Strategies",
-                [
-                    "Breadth-First Search (BFS): Uses a FIFO queue to explore nodes level by level. BFS is complete and optimal when all step costs are equal.",
-                    "Depth-First Search (DFS): Uses a LIFO stack to expand the deepest unvisited node first with O(bm) space complexity.",
-                    "Uniform Cost Search (UCS): Expands the node with the lowest cumulative path cost g(n) using a priority queue.",
-                ],
-            ),
-            (
-                "Heuristic & A* Search",
-                [
-                    "A* Search: Evaluates nodes using f(n) = g(n) + h(n), combining exact path cost g(n) and estimated heuristic h(n).",
-                    "Admissible Heuristic: Never overestimates the true cost to reach the goal, guaranteeing optimal paths in tree search.",
-                ],
-            ),
-        ],
+        "content": (
+            "# Breadth-First Search (BFS)\n"
+            "Breadth-First Search uses a FIFO queue to explore graph vertices level by level from a start node. "
+            "BFS guarantees the shortest path in unweighted graphs and runs in O(V + E) time complexity.\n\n"
+            "# Depth-First Search (DFS)\n"
+            "Depth-First Search uses recursion or a LIFO stack to explore as deep as possible along each branch before backtracking. "
+            "DFS requires O(V) auxiliary space on trees and detects cycles in directed and undirected graphs.\n\n"
+            "# A* Heuristic Search\n"
+            "A* evaluates candidate paths with f(n) = g(n) + h(n), combining exact cost g(n) and estimated heuristic h(n). "
+            "When h(n) is admissible and never overestimates true cost, A* is guaranteed to return an optimal shortest path."
+        ),
     },
     {
         "subject": "Biology",
         "color": "#16a34a",
         "module_name": "Cell Biology",
         "title": "Photosynthesis & Cellular Respiration",
-        "sections": [
-            (
-                "Light Reactions & Calvin Cycle",
-                [
-                    "Photosynthesis converts light energy, carbon dioxide, and water into glucose and oxygen inside chloroplasts where chlorophyll absorbs red and blue light.",
-                    "Light-Dependent Reactions occur in the thylakoid membranes and produce ATP, NADPH, and oxygen.",
-                    "Calvin Cycle occurs in the stroma and fixes carbon dioxide into glucose using ATP and NADPH.",
-                ],
-            ),
-            (
-                "Cellular Respiration",
-                [
-                    "Cellular Respiration breaks down glucose in mitochondria via glycolysis, the Krebs cycle, and the electron transport chain to produce ATP.",
-                ],
-            ),
-        ],
+        "content": (
+            "# Photosynthesis Overview\n"
+            "Photosynthesis converts solar light energy, carbon dioxide, and water into glucose and oxygen inside chloroplasts. "
+            "Chlorophyll pigments absorb red and blue wavelengths while reflecting green light.\n\n"
+            "# Light-Dependent Reactions & Calvin Cycle\n"
+            "Light-dependent reactions occur in thylakoid membranes to generate ATP, NADPH, and oxygen gas. "
+            "The Calvin Cycle takes place in the stroma and fixes carbon dioxide into three-carbon sugars.\n\n"
+            "# Cellular Respiration\n"
+            "Cellular respiration breaks down glucose in mitochondria via glycolysis, the Krebs cycle, and oxidative phosphorylation to synthesize ATP."
+        ),
     },
     {
         "subject": "Physics",
         "color": "#0d9488",
         "module_name": "Thermodynamics",
         "title": "Laws of Thermodynamics & Heat Engines",
-        "sections": [
-            (
-                "First & Second Laws of Thermodynamics",
-                [
-                    "First Law of Thermodynamics: Energy cannot be created or destroyed, only transformed; Delta U = Q - W.",
-                    "Second Law of Thermodynamics: Heat flows spontaneously from hotter to colder bodies, and entropy of an isolated system never decreases.",
-                ],
-            ),
-            (
-                "Carnot Efficiency & Entropy",
-                [
-                    "Carnot Efficiency: Maximum theoretical efficiency of a heat engine between hot reservoir T_H and cold reservoir T_C is 1 - (T_C / T_H).",
-                    "Entropy measures microscopic disorder or unavailable thermal energy in a thermodynamic system.",
-                ],
-            ),
-        ],
+        "content": (
+            "# First Law of Thermodynamics\n"
+            "Energy cannot be created or destroyed, only converted between forms. "
+            "Internal energy change equals heat added minus mechanical work done: Delta U = Q - W.\n\n"
+            "# Second Law & Entropy\n"
+            "Heat flows spontaneously from hotter reservoirs to colder reservoirs, and entropy of an isolated system never decreases. "
+            "Entropy measures microscopic disorder and energy dispersal across accessible microstates.\n\n"
+            "# Carnot Efficiency\n"
+            "The maximum theoretical efficiency of a reversible heat engine between temperatures T_H and T_C is eta = 1 - (T_C / T_H)."
+        ),
     },
     {
         "subject": "Mathematics",
         "color": "#4f46e5",
         "module_name": "Linear Algebra",
         "title": "Eigenvalues, Eigenvectors & Matrix Rank",
-        "sections": [
-            (
-                "Eigenvalues & Characteristic Polynomial",
-                [
-                    "An eigenvector v of square matrix A satisfies A v = lambda v, where lambda is the scalar eigenvalue.",
-                    "Characteristic Equation: Eigenvalues are found by solving det(A - lambda I) = 0.",
-                ],
-            ),
-            (
-                "Matrix Rank & Linear Independence",
-                [
-                    "Matrix Rank equals the dimension of the column space (number of linearly independent rows or columns).",
-                    "Rank-Nullity Theorem: rank(A) + nullity(A) equals the total number of columns in matrix A.",
-                ],
-            ),
-        ],
+        "content": (
+            "# Eigenvalues and Eigenvectors\n"
+            "For a square matrix A, a nonzero vector v is an eigenvector with eigenvalue lambda if A*v = lambda*v. "
+            "Eigenvalues are roots of the characteristic polynomial det(A - lambda*I) = 0.\n\n"
+            "# Matrix Rank and Nullity\n"
+            "Matrix rank equals the number of linearly independent columns or rows, matching the dimension of the column space. "
+            "By the Rank-Nullity Theorem, rank(A) + nullity(A) equals the number of columns.\n\n"
+            "# Diagonalization\n"
+            "A square matrix is diagonalizable when it possesses a full set of linearly independent eigenvectors, allowing fast matrix powers."
+        ),
+    },
+    {
+        "subject": "Mathematics",
+        "color": "#4f46e5",
+        "module_name": "Calculus",
+        "title": "Derivatives, Integrals & Fundamental Theorem",
+        "content": (
+            "# Differentiation Rules\n"
+            "The derivative f'(x) measures instantaneous rate of change and tangent slope at a point. "
+            "Key rules include the power rule, product rule, quotient rule, and chain rule for composite functions.\n\n"
+            "# Definite & Indefinite Integrals\n"
+            "Integration accumulates continuous quantities such as area under a curve, work, and probability density. "
+            "Substitution and integration by parts simplify products and composite integrands.\n\n"
+            "# Fundamental Theorem of Calculus\n"
+            "Differentiation and integration are inverse operations: if F'(x) = f(x), then the definite integral from a to b equals F(b) - F(a)."
+        ),
+    },
+    {
+        "subject": "Computer Science",
+        "color": "#0284c7",
+        "module_name": "Data Structures",
+        "title": "Trees, Heaps & Hash Tables",
+        "content": (
+            "# Binary Search Trees (BST)\n"
+            "In a Binary Search Tree, left subtree keys are smaller than the root and right subtree keys are larger. "
+            "Balanced trees such as AVL and Red-Black trees guarantee O(log n) search, insert, and delete.\n\n"
+            "# Binary Heaps & Priority Queues\n"
+            "A binary min-heap stores the smallest element at the root and supports O(log n) insertion and extract-min operations.\n\n"
+            "# Hash Tables & Collisions\n"
+            "Hash tables map keys to array buckets using a hash function for O(1) average lookup, resolving collisions via chaining or open addressing."
+        ),
+    },
+    {
+        "subject": "Computer Science",
+        "color": "#0284c7",
+        "module_name": "Operating Systems",
+        "title": "Process Scheduling, Deadlocks & Virtual Memory",
+        "content": (
+            "# CPU Process Scheduling\n"
+            "Operating systems schedule processes using Round Robin, Shortest Job First, and Priority Scheduling to balance throughput and response time.\n\n"
+            "# Deadlocks & Coffman Conditions\n"
+            "Deadlock requires four simultaneous conditions: mutual exclusion, hold and wait, no preemption, and circular wait. "
+            "Banker's Algorithm prevents deadlock by checking whether resource allocation preserves a safe execution sequence.\n\n"
+            "# Virtual Memory & Paging\n"
+            "Paging divides logical memory into fixed-size pages mapped onto physical frames via page tables and a Translation Lookaside Buffer (TLB)."
+        ),
+    },
+    {
+        "subject": "Computer Science",
+        "color": "#0284c7",
+        "module_name": "Database Management",
+        "title": "SQL Normalization, ACID & Indexing",
+        "content": (
+            "# Relational Normalization (1NF to BCNF)\n"
+            "Normalization eliminates update anomalies and redundant data by organizing tables using functional dependencies. "
+            "Third Normal Form (3NF) removes transitive dependencies on non-key attributes.\n\n"
+            "# ACID Transaction Properties\n"
+            "Database transactions guarantee Atomicity, Consistency, Isolation, and Durability across concurrent failures.\n\n"
+            "# B+ Tree Indexing\n"
+            "B+ trees store sorted keys in balanced multi-way nodes so range queries and equality lookups stay fast on disk."
+        ),
+    },
+    {
+        "subject": "Computer Science",
+        "color": "#0284c7",
+        "module_name": "Computer Networks",
+        "title": "OSI Model, TCP/IP & HTTP Protocols",
+        "content": (
+            "# OSI & TCP/IP Layers\n"
+            "Networking stacks separate responsibilities across Physical, Data Link, Network, Transport, and Application layers. "
+            "IP handles logical packet routing while MAC addresses govern local frame delivery.\n\n"
+            "# TCP vs UDP Transport\n"
+            "TCP provides reliable ordered byte streams via three-way handshakes, acknowledgments, and congestion control. "
+            "UDP offers low-latency connectionless datagrams suited for live media and DNS queries.\n\n"
+            "# HTTP & TLS Encryption\n"
+            "HTTPS secures web requests over TLS encryption using asymmetric key exchange and symmetric session ciphers."
+        ),
+    },
+    {
+        "subject": "Chemistry",
+        "color": "#ea580c",
+        "module_name": "Physical Chemistry",
+        "title": "Chemical Bonding, Acids & Reaction Kinetics",
+        "content": (
+            "# Ionic and Covalent Bonding\n"
+            "Ionic bonds form by electron transfer between metals and nonmetals, whereas covalent bonds share electron pairs between atoms. "
+            "Electronegativity differences determine bond polarity and dipole moments.\n\n"
+            "# Acids, Bases & pH Scale\n"
+            "Bronsted-Lowry acids donate protons (H+) while bases accept protons; pH equals -log10[H+] in aqueous solutions.\n\n"
+            "# Reaction Kinetics & Catalysts\n"
+            "Reaction rates depend on reactant concentration, temperature, and activation energy; catalysts lower activation energy without being consumed."
+        ),
+    },
+    {
+        "subject": "Chemistry",
+        "color": "#ea580c",
+        "module_name": "Organic Chemistry",
+        "title": "Functional Groups & Hydrocarbon Reactions",
+        "content": (
+            "# Alkanes, Alkenes & Alkynes\n"
+            "Alkanes contain single carbon-carbon sigma bonds, alkenes contain double bonds with pi overlap, and alkynes contain triple bonds.\n\n"
+            "# Key Functional Groups\n"
+            "Alcohols (-OH), aldehydes (-CHO), ketones (C=O), carboxylic acids (-COOH), and amines (-NH2) dictate organic reactivity and boiling points.\n\n"
+            "# Substitution and Addition Reactions\n"
+            "Nucleophilic substitution (SN1 and SN2) replaces leaving groups on saturated carbons, while electrophilic addition opens double bonds."
+        ),
+    },
+    {
+        "subject": "Biology",
+        "color": "#16a34a",
+        "module_name": "Genetics",
+        "title": "DNA Replication, Transcription & Mendelian Genetics",
+        "content": (
+            "# DNA Structure & Replication\n"
+            "DNA forms a double helix with complementary base pairing (A with T, C with G). "
+            "DNA polymerase synthesizes leading and lagging strands semi-conservatively.\n\n"
+            "# Transcription & Translation\n"
+            "RNA polymerase transcribes DNA genes into mRNA, which ribosomes translate into amino acid polypeptide chains using tRNA anticodons.\n\n"
+            "# Mendelian Inheritance\n"
+            "Dominant and recessive alleles segregate independently during gamete formation, producing predictable genotype and phenotype ratios."
+        ),
+    },
+    {
+        "subject": "Physics",
+        "color": "#0d9488",
+        "module_name": "Classical Mechanics",
+        "title": "Newton Laws, Work-Energy & Momentum",
+        "content": (
+            "# Newton Laws of Motion\n"
+            "Newton's First Law defines inertia; the Second Law states F = m*a; the Third Law pairs equal and opposite action-reaction forces.\n\n"
+            "# Work and Kinetic Energy\n"
+            "Mechanical work W = F*d*cos(theta) equals the net change in kinetic energy (1/2)m*v^2.\n\n"
+            "# Conservation of Linear Momentum\n"
+            "In isolated systems with zero external net force, total momentum p = m*v stays conserved across elastic and inelastic collisions."
+        ),
+    },
+    {
+        "subject": "Physics",
+        "color": "#0d9488",
+        "module_name": "Electromagnetism",
+        "title": "Coulomb Law, Ohm Law & Faraday Induction",
+        "content": (
+            "# Electrostatics & Electric Fields\n"
+            "Coulomb's Law quantifies electrostatic force proportional to charge product and inversely proportional to distance squared.\n\n"
+            "# Electric Circuits & Ohm Law\n"
+            "Voltage V equals current I multiplied by resistance R (V = I*R), while Kirchhoff's laws conserve charge and energy around loops.\n\n"
+            "# Faraday Electromagnetic Induction\n"
+            "A time-varying magnetic flux through a coil induces an electromotive force opposing the flux change according to Lenz's Law."
+        ),
+    },
+    {
+        "subject": "Mathematics",
+        "color": "#4f46e5",
+        "module_name": "Probability & Statistics",
+        "title": "Bayes Theorem, Distributions & Hypothesis Testing",
+        "content": (
+            "# Conditional Probability & Bayes Theorem\n"
+            "Bayes Theorem updates prior beliefs using observed likelihoods: P(A|B) = P(B|A)*P(A) / P(B).\n\n"
+            "# Normal & Binomial Distributions\n"
+            "The Binomial distribution models discrete successes across n independent trials; the Normal curve describes continuous measurements via mean and standard deviation.\n\n"
+            "# Hypothesis Testing & p-Values\n"
+            "Statistical tests compare sample evidence against a null hypothesis; low p-values indicate results unlikely under random chance alone."
+        ),
+    },
+    {
+        "subject": "Economics",
+        "color": "#ca8a04",
+        "module_name": "Micro & Macroeconomics",
+        "title": "Supply-Demand Equilibrium, GDP & Inflation",
+        "content": (
+            "# Supply, Demand & Market Equilibrium\n"
+            "Market equilibrium occurs where quantity demanded equals quantity supplied, establishing clearing price without surplus or shortage.\n\n"
+            "# Gross Domestic Product (GDP)\n"
+            "GDP measures the total market value of final goods and services produced within an economy via consumption, investment, government spending, and net exports.\n\n"
+            "# Inflation & Monetary Policy\n"
+            "Central banks adjust interest rates and money supply to balance inflation stability with full employment."
+        ),
+    },
+    {
+        "subject": "History",
+        "color": "#be123c",
+        "module_name": "Modern World History",
+        "title": "Industrial Revolution & Global Trade Shifts",
+        "content": (
+            "# Origins of the Industrial Revolution\n"
+            "Beginning in 18th-century Britain, mechanization, steam power, and coal metallurgy transformed agrarian workshops into factory production.\n\n"
+            "# Urbanization & Social Reform\n"
+            "Rapid migration to industrial cities reshaped labor laws, public sanitation, railways, and universal education movements.\n\n"
+            "# Global Economic Integration\n"
+            "Steamships, telegraphs, and standardized manufacturing accelerated international trade networks across continents."
+        ),
+    },
+    {
+        "subject": "Psychology",
+        "color": "#7c3aed",
+        "module_name": "Cognitive Psychology",
+        "title": "Memory Systems, Conditioning & Cognitive Biases",
+        "content": (
+            "# Sensory, Working & Long-Term Memory\n"
+            "Information flows from brief sensory registers through capacity-limited working memory into durable long-term encoding.\n\n"
+            "# Classical and Operant Conditioning\n"
+            "Classical conditioning pairs neutral stimuli with natural responses, whereas operant conditioning shapes behavior via reinforcement and punishment.\n\n"
+            "# Spaced Repetition & Active Recall\n"
+            "Testing memory actively at expanding intervals strengthens synaptic consolidation far better than passive rereading."
+        ),
+    },
+    {
+        "subject": "Electronics",
+        "color": "#0891b2",
+        "module_name": "Digital Logic",
+        "title": "Boolean Algebra, Logic Gates & Flip-Flops",
+        "content": (
+            "# Boolean Algebra & De Morgan Laws\n"
+            "Digital circuits manipulate binary 0 and 1 states using AND, OR, NOT, NAND, and XOR gates governed by De Morgan identities.\n\n"
+            "# Combinational Circuits\n"
+            "Adders, multiplexers, decoders, and encoders compute outputs solely from present input combinations.\n\n"
+            "# Sequential Logic & Flip-Flops\n"
+            "D and JK flip-flops store 1-bit state synchronized to clock edges, forming registers, counters, and CPU pipelines."
+        ),
+    },
+    {
+        "subject": "Environmental Science",
+        "color": "#15803d",
+        "module_name": "Ecology & Climate",
+        "title": "Carbon Cycle, Biodiversity & Renewable Energy",
+        "content": (
+            "# Global Carbon Cycle\n"
+            "Carbon circulates continuously among atmospheric CO2, terrestrial biomass, soil organic matter, and deep ocean reservoirs.\n\n"
+            "# Ecosystem Biodiversity & Food Webs\n"
+            "Producers, consumers, and decomposers sustain nutrient recycling; higher biodiversity improves ecosystem resilience to disturbance.\n\n"
+            "# Renewable Energy Transitions\n"
+            "Solar photovoltaics, wind turbines, hydroelectric storage, and grid modernization reduce greenhouse gas emissions per kilowatt-hour."
+        ),
     },
 ]
 
@@ -154,8 +338,29 @@ def _get_or_create_subject(db: Session, user_id: int, name: str, color: str) -> 
     return subj
 
 
+def _content_to_pdf_sections(content: str) -> List[Tuple[str, List[str]]]:
+    sections: List[Tuple[str, List[str]]] = []
+    cur_heading = "Study Notes"
+    cur_paras: List[str] = []
+    for block in content.split("\n\n"):
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        if lines[0].startswith("#"):
+            if cur_paras:
+                sections.append((cur_heading, cur_paras))
+            cur_heading = lines[0].lstrip("#").strip() or "Section"
+            body = " ".join(lines[1:]).strip()
+            cur_paras = [body] if body else []
+        else:
+            cur_paras.append(" ".join(lines))
+    if cur_paras:
+        sections.append((cur_heading, cur_paras))
+    return sections or [("Study Notes", [content])]
+
+
 def load_sample_notes_for_user(db: Session, user_id: int) -> int:
-    """Load versatile multi-subject starter PDF documents into a student's library."""
+    """Seed 20 multi-subject uploaded PDF study documents into a user's workspace (idempotent)."""
     ensure_default_subject(db, user_id)
     existing_titles = {
         d.title for d in db.query(models.Document).filter(models.Document.user_id == user_id).all()
@@ -166,15 +371,24 @@ def load_sample_notes_for_user(db: Session, user_id: int) -> int:
         if spec["title"] in existing_titles:
             continue
         subj = _get_or_create_subject(db, user_id, spec["subject"], spec["color"])
-        pdf_bytes = build_text_pdf_bytes(spec["title"], spec["sections"])
-        extracted_text, page_count = extract_text_from_pdf_bytes(pdf_bytes)
-        extracted = extract_chapters_and_topics(extracted_text, doc_title=spec["title"])
-
-        slug = re.sub(r"[^A-Za-z0-9\-]+", "_", spec["title"]).strip("_")[:50] or "starter_notes"
+        sections = _content_to_pdf_sections(spec["content"])
+        pdf_bytes = build_text_pdf_bytes(spec["title"], sections)
+        slug = re.sub(r"[^A-Za-z0-9\-]+", "_", spec["title"]).strip("_")[:50] or "study_notes"
         pdf_filename = f"{slug}.pdf"
-        saved_path = safe_upload_path(UPLOADS_DIR, f"{user_id}_{uuid.uuid4().hex[:8]}", pdf_filename)
-        saved_path.write_bytes(pdf_bytes)
 
+        try:
+            saved_path = safe_upload_path(UPLOADS_DIR, f"{user_id}_starter", pdf_filename)
+            saved_path.write_bytes(pdf_bytes)
+            file_path_str = str(saved_path)
+        except Exception:
+            file_path_str = None
+
+        try:
+            extracted_text, page_count = extract_text_from_pdf_bytes(pdf_bytes)
+        except Exception:
+            extracted_text, page_count = spec["content"], 1
+
+        extracted = extract_chapters_and_topics(spec["content"], doc_title=spec["title"])
         doc = models.Document(
             user_id=user_id,
             subject_id=subj.id,
@@ -182,7 +396,7 @@ def load_sample_notes_for_user(db: Session, user_id: int) -> int:
             title=spec["title"],
             filename=pdf_filename,
             file_type="pdf",
-            file_path=str(saved_path),
+            file_path=file_path_str,
             file_blob=pdf_bytes,
             extracted_text=extracted_text,
             extracted_chapters_json=json.dumps(extracted["chapters"]),
@@ -200,7 +414,7 @@ def load_sample_notes_for_user(db: Session, user_id: int) -> int:
 
 
 def seed_demo_analytics(db: Session, user_id: int) -> dict:
-    """Seed versatile multi-subject sample notes, quiz attempts, flashcards, and study sessions."""
+    """Seed 20 multi-subject sample PDFs, quiz attempts, flashcards, concept notebook, and study sessions."""
     load_sample_notes_for_user(db, user_id)
     now = datetime.now(timezone.utc)
 
@@ -354,4 +568,4 @@ def seed_demo_analytics(db: Session, user_id: int) -> dict:
         )
 
     db.commit()
-    return {"status": "ok", "message": "Versatile sample notes and demo analytics loaded."}
+    return {"status": "ok", "message": "20 uploaded PDF study documents and demo analytics loaded."}

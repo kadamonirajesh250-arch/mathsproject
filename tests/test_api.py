@@ -8,10 +8,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-# Point DATABASE_URL and data dir to an isolated temporary folder before importing backend.main
+# Point DATABASE_URL to an isolated temporary SQLite file before importing backend.main
 _tmp_dir = tempfile.mkdtemp()
 os.environ["DATABASE_URL"] = f"sqlite:///{Path(_tmp_dir, 'test_study_buddy.db').as_posix()}"
-os.environ["STUDY_BUDDY_DATA_DIR"] = _tmp_dir
 
 from backend.main import app  # noqa: E402
 from backend.services.pdf_service import build_text_pdf_bytes  # noqa: E402
@@ -48,12 +47,12 @@ def test_no_hardcoded_10_ai_modules_on_register(client, auth_headers):
     res = client.get("/api/notes/syllabus", headers=auth_headers)
     assert res.status_code == 200
     data = res.json()
-    # Should NOT auto-seed 10 hardcoded AI modules, but DOES pre-load starter multi-subject PDFs
+    # Should NOT auto-seed 10 hardcoded AI modules, and SHOULD pre-load 20 versatile multi-subject PDF documents
     module_names = [s.get("module", "") for s in data["syllabus"]]
     assert not any(m.startswith("Module X") for m in module_names)
-    assert len(data["documents"]) >= 5
+    assert len(data["documents"]) == 20
     assert all(d["file_type"] == "pdf" for d in data["documents"])
-    assert len(data["subjects"]) >= 4
+    assert len(data["subjects"]) >= 8
     assert any(s["name"] == "General" for s in data["subjects"])
 
 
@@ -116,8 +115,8 @@ def test_multi_document_subset_quiz_from_selected_topics(client, auth_headers):
     assert len(docs) >= 5
 
     # Pick 2 out of the 5 documents (Biology & Physics) and generate quiz from their topics
-    bio_doc = next(d for d in docs if d["subject_name"] == "Biology")
-    phys_doc = next(d for d in docs if d["subject_name"] == "Physics")
+    bio_doc = next(d for d in docs if d["title"] == "Cell Biology & Photosynthesis")
+    phys_doc = next(d for d in docs if d["title"] == "Thermodynamics Intro")
 
     q_res = client.post(
         "/api/quiz/generate",

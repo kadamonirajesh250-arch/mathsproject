@@ -80,15 +80,15 @@ export default function DashboardPage({ onNavigate, onPracticeWeakTopics }) {
     <div>
       {starterNotice && <div className="alert alert-success">{starterNotice}</div>}
 
-      {kpis.total_documents === 0 && (
+      {kpis.quizzes_attempted === 0 && (
         <div className="card" style={{ marginBottom: 20, borderLeft: '4px solid var(--primary)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
             <div>
               <h3 className="card-title" style={{ marginBottom: 4 }}>
-                <Sparkles size={18} color="var(--primary)" /> New Workspace? Load Starter Details Before You Begin
+                <Sparkles size={18} color="var(--primary)" /> {kpis.total_documents} Uploaded PDFs Ready — Try a Quiz or Load Demo Progress
               </h3>
               <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: 0 }}>
-                Populate sample multi-subject study notes (Physics, Biology, Computer Science), a Concept Notebook, flashcards, and demo progress charts in one click—or jump straight into uploading your own PDF.
+                Your library includes {kpis.total_documents} multi-subject PDF documents. Load a starter Concept Notebook, flashcards &amp; demo analytics in one click, or start practicing right away.
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -98,13 +98,13 @@ export default function DashboardPage({ onNavigate, onPracticeWeakTopics }) {
                 onClick={handleLoadStarterWorkspace}
                 disabled={loadingStarter}
               >
-                <Sparkles size={14} /> {loadingStarter ? 'Loading Starter Data...' : 'Load Starter Notes & Demo'}
+                <Sparkles size={14} /> {loadingStarter ? 'Loading Demo...' : 'Load Demo Analytics & Notebook'}
               </button>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('notebook')}>
                 Open Concept Notebook
               </button>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('notes')}>
-                Upload PDF / Search Google
+                View Uploaded PDFs
               </button>
             </div>
           </div>
