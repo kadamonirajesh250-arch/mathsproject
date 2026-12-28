@@ -118,6 +118,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     db.refresh(user)
 
     ensure_default_subject(db, user.id)
+    load_sample_notes_for_user(db, user.id)
     return {"token": token, "user": _user_payload(user)}
 
 

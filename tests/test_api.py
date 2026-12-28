@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-# Point DATABASE_URL to an isolated temporary SQLite file before importing backend.main
+# Point DATABASE_URL and data dir to an isolated temporary folder before importing backend.main
 _tmp_dir = tempfile.mkdtemp()
 os.environ["DATABASE_URL"] = f"sqlite:///{Path(_tmp_dir, 'test_study_buddy.db').as_posix()}"
+os.environ["STUDY_BUDDY_DATA_DIR"] = _tmp_dir
 
 from backend.main import app  # noqa: E402
 from backend.services.pdf_service import build_text_pdf_bytes  # noqa: E402
@@ -47,12 +48,13 @@ def test_no_hardcoded_10_ai_modules_on_register(client, auth_headers):
     res = client.get("/api/notes/syllabus", headers=auth_headers)
     assert res.status_code == 200
     data = res.json()
-    # Should NOT auto-seed 10 hardcoded AI modules or 10 AI PDFs
+    # Should NOT auto-seed 10 hardcoded AI modules, but DOES pre-load starter multi-subject PDFs
     module_names = [s.get("module", "") for s in data["syllabus"]]
     assert not any(m.startswith("Module X") for m in module_names)
-    assert len(data["documents"]) == 0
-    assert len(data["subjects"]) >= 1
-    assert data["subjects"][0]["name"] == "General"
+    assert len(data["documents"]) >= 5
+    assert all(d["file_type"] == "pdf" for d in data["documents"])
+    assert len(data["subjects"]) >= 4
+    assert any(s["name"] == "General" for s in data["subjects"])
 
 
 def test_store_five_named_documents_rename_and_empty_pdf_rejection(client, auth_headers):

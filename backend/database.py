@@ -11,10 +11,11 @@ load_dotenv(BASE_DIR / ".env")
 
 IS_VERCEL = bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV"))
 RUNTIME_DIR = Path("/tmp/study-buddy") if IS_VERCEL else BASE_DIR
-DATA_DIR = RUNTIME_DIR / "data"
+_custom_data_dir = os.getenv("STUDY_BUDDY_DATA_DIR", "").strip()
+DATA_DIR = Path(_custom_data_dir).resolve() if _custom_data_dir else (RUNTIME_DIR / "data")
 UPLOADS_DIR = DATA_DIR / "uploads"
 SAMPLES_DIR = DATA_DIR / "samples"
-EXPORTS_DIR = RUNTIME_DIR / "exports"
+EXPORTS_DIR = (DATA_DIR / "exports") if _custom_data_dir else (RUNTIME_DIR / "exports")
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
@@ -132,7 +133,16 @@ def init_db():
                     db.delete(subj)
         db.commit()
 
+        from .services.sample_data_service import load_sample_notes_for_user
+
         for usr in db.query(models.User).all():
             ensure_default_subject(db, usr.id)
+            has_pdf = (
+                db.query(models.Document.id)
+                .filter(models.Document.user_id == usr.id, models.Document.file_type == "pdf")
+                .first()
+            )
+            if not has_pdf:
+                load_sample_notes_for_user(db, usr.id)
     finally:
         db.close()

@@ -1,58 +1,137 @@
-"""Optional multi-subject sample study notes and demo analytics loader (explicitly triggered only)."""
+"""Starter multi-subject PDF documents and demo analytics loader."""
 
 import json
+import re
+import uuid
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from .. import models
 from ..ai.gemini_client import GeminiService
+from ..database import UPLOADS_DIR
 from .adaptive_service import compute_revision_status, get_or_create_topic
 from .auth_service import ensure_default_subject
-from .pdf_service import extract_chapters_and_topics, sync_document_topics
+from .pdf_service import (
+    build_text_pdf_bytes,
+    extract_chapters_and_topics,
+    extract_text_from_pdf_bytes,
+    safe_upload_path,
+    sync_document_topics,
+)
 
 VERSATILE_SAMPLE_NOTES = [
+    {
+        "subject": "Physics",
+        "color": "#0d9488",
+        "module_name": "Classical Mechanics",
+        "title": "Classical Mechanics & Newton's Laws",
+        "sections": [
+            (
+                "Newton's Three Laws of Motion",
+                [
+                    "First Law (Inertia): An object remains at rest or in uniform straight-line motion unless acted upon by a net external force.",
+                    "Second Law (F = ma): Net force equals mass multiplied by acceleration, determining how velocity changes over time.",
+                    "Third Law (Action-Reaction): Every force exerted by body A on body B produces an equal and opposite force from body B on body A.",
+                ],
+            ),
+            (
+                "Work, Energy & Conservation Laws",
+                [
+                    "Kinetic Energy is KE = (1/2)mv^2 and Gravitational Potential Energy near Earth is PE = mgh.",
+                    "Conservation of Mechanical Energy: Without non-conservative forces like friction, total mechanical energy KE + PE stays constant.",
+                    "Conservation of Linear Momentum: Total momentum p = mv of an isolated system remains conserved during collisions.",
+                ],
+            ),
+        ],
+    },
     {
         "subject": "Computer Science",
         "color": "#0284c7",
         "module_name": "Algorithms & Search",
         "title": "Graph Search & A* Algorithms",
-        "content": (
-            "# Graph Search & A* Algorithms\n\n"
-            "1. Breadth-First Search (BFS): Uses a FIFO queue to explore nodes level by level. "
-            "BFS is complete and optimal when all step costs are equal.\n\n"
-            "2. Depth-First Search (DFS): Uses a LIFO stack to expand the deepest unvisited node first. "
-            "DFS requires linear space O(bm) where m is maximum depth.\n\n"
-            "3. Uniform Cost Search (UCS): Expands the node with the lowest cumulative path cost g(n) using a priority queue.\n\n"
-            "4. A* Search: Evaluates nodes using f(n) = g(n) + h(n), combining exact path cost g(n) and heuristic h(n). "
-            "An admissible heuristic never overestimates the true cost to reach the goal."
-        ),
+        "sections": [
+            (
+                "Uninformed Search Strategies",
+                [
+                    "Breadth-First Search (BFS): Uses a FIFO queue to explore nodes level by level. BFS is complete and optimal when all step costs are equal.",
+                    "Depth-First Search (DFS): Uses a LIFO stack to expand the deepest unvisited node first with O(bm) space complexity.",
+                    "Uniform Cost Search (UCS): Expands the node with the lowest cumulative path cost g(n) using a priority queue.",
+                ],
+            ),
+            (
+                "Heuristic & A* Search",
+                [
+                    "A* Search: Evaluates nodes using f(n) = g(n) + h(n), combining exact path cost g(n) and estimated heuristic h(n).",
+                    "Admissible Heuristic: Never overestimates the true cost to reach the goal, guaranteeing optimal paths in tree search.",
+                ],
+            ),
+        ],
     },
     {
         "subject": "Biology",
         "color": "#16a34a",
         "module_name": "Cell Biology",
         "title": "Photosynthesis & Cellular Respiration",
-        "content": (
-            "# Photosynthesis & Cellular Respiration\n\n"
-            "1. Photosynthesis: Converts light energy, carbon dioxide, and water into glucose and oxygen inside chloroplasts. "
-            "Chlorophyll absorbs red and blue wavelengths of light.\n\n"
-            "2. Light-Dependent Reactions: Occur in the thylakoid membranes and produce ATP, NADPH, and oxygen.\n\n"
-            "3. Calvin Cycle: Occurs in the stroma and fixes carbon dioxide into glucose using ATP and NADPH.\n\n"
-            "4. Cellular Respiration: Breaks down glucose in mitochondria via glycolysis, the Krebs cycle, and the electron transport chain to produce ATP."
-        ),
+        "sections": [
+            (
+                "Light Reactions & Calvin Cycle",
+                [
+                    "Photosynthesis converts light energy, carbon dioxide, and water into glucose and oxygen inside chloroplasts where chlorophyll absorbs red and blue light.",
+                    "Light-Dependent Reactions occur in the thylakoid membranes and produce ATP, NADPH, and oxygen.",
+                    "Calvin Cycle occurs in the stroma and fixes carbon dioxide into glucose using ATP and NADPH.",
+                ],
+            ),
+            (
+                "Cellular Respiration",
+                [
+                    "Cellular Respiration breaks down glucose in mitochondria via glycolysis, the Krebs cycle, and the electron transport chain to produce ATP.",
+                ],
+            ),
+        ],
     },
     {
         "subject": "Physics",
         "color": "#0d9488",
         "module_name": "Thermodynamics",
         "title": "Laws of Thermodynamics & Heat Engines",
-        "content": (
-            "# Laws of Thermodynamics & Heat Engines\n\n"
-            "1. First Law of Thermodynamics: Energy cannot be created or destroyed, only transformed; internal energy change equals heat added minus work done (Delta U = Q - W).\n\n"
-            "2. Second Law of Thermodynamics: Heat flows spontaneously from hotter to colder bodies, and total entropy of an isolated system never decreases.\n\n"
-            "3. Carnot Efficiency: The maximum theoretical efficiency of a heat engine operating between hot reservoir T_H and cold reservoir T_C is 1 - (T_C / T_H).\n\n"
-            "4. Entropy: A measure of microscopic disorder or unavailable thermal energy in a thermodynamic system."
-        ),
+        "sections": [
+            (
+                "First & Second Laws of Thermodynamics",
+                [
+                    "First Law of Thermodynamics: Energy cannot be created or destroyed, only transformed; Delta U = Q - W.",
+                    "Second Law of Thermodynamics: Heat flows spontaneously from hotter to colder bodies, and entropy of an isolated system never decreases.",
+                ],
+            ),
+            (
+                "Carnot Efficiency & Entropy",
+                [
+                    "Carnot Efficiency: Maximum theoretical efficiency of a heat engine between hot reservoir T_H and cold reservoir T_C is 1 - (T_C / T_H).",
+                    "Entropy measures microscopic disorder or unavailable thermal energy in a thermodynamic system.",
+                ],
+            ),
+        ],
+    },
+    {
+        "subject": "Mathematics",
+        "color": "#4f46e5",
+        "module_name": "Linear Algebra",
+        "title": "Eigenvalues, Eigenvectors & Matrix Rank",
+        "sections": [
+            (
+                "Eigenvalues & Characteristic Polynomial",
+                [
+                    "An eigenvector v of square matrix A satisfies A v = lambda v, where lambda is the scalar eigenvalue.",
+                    "Characteristic Equation: Eigenvalues are found by solving det(A - lambda I) = 0.",
+                ],
+            ),
+            (
+                "Matrix Rank & Linear Independence",
+                [
+                    "Matrix Rank equals the dimension of the column space (number of linearly independent rows or columns).",
+                    "Rank-Nullity Theorem: rank(A) + nullity(A) equals the total number of columns in matrix A.",
+                ],
+            ),
+        ],
     },
 ]
 
@@ -76,7 +155,7 @@ def _get_or_create_subject(db: Session, user_id: int, name: str, color: str) -> 
 
 
 def load_sample_notes_for_user(db: Session, user_id: int) -> int:
-    """Optionally load versatile multi-subject sample notes into a student's library."""
+    """Load versatile multi-subject starter PDF documents into a student's library."""
     ensure_default_subject(db, user_id)
     existing_titles = {
         d.title for d in db.query(models.Document).filter(models.Document.user_id == user_id).all()
@@ -87,20 +166,29 @@ def load_sample_notes_for_user(db: Session, user_id: int) -> int:
         if spec["title"] in existing_titles:
             continue
         subj = _get_or_create_subject(db, user_id, spec["subject"], spec["color"])
-        extracted = extract_chapters_and_topics(spec["content"], doc_title=spec["title"])
+        pdf_bytes = build_text_pdf_bytes(spec["title"], spec["sections"])
+        extracted_text, page_count = extract_text_from_pdf_bytes(pdf_bytes)
+        extracted = extract_chapters_and_topics(extracted_text, doc_title=spec["title"])
+
+        slug = re.sub(r"[^A-Za-z0-9\-]+", "_", spec["title"]).strip("_")[:50] or "starter_notes"
+        pdf_filename = f"{slug}.pdf"
+        saved_path = safe_upload_path(UPLOADS_DIR, f"{user_id}_{uuid.uuid4().hex[:8]}", pdf_filename)
+        saved_path.write_bytes(pdf_bytes)
+
         doc = models.Document(
             user_id=user_id,
             subject_id=subj.id,
             module_name=spec["module_name"],
             title=spec["title"],
-            filename=None,
-            file_type="paste",
-            file_path=None,
-            extracted_text=spec["content"],
+            filename=pdf_filename,
+            file_type="pdf",
+            file_path=str(saved_path),
+            file_blob=pdf_bytes,
+            extracted_text=extracted_text,
             extracted_chapters_json=json.dumps(extracted["chapters"]),
             extracted_topics_json=json.dumps(extracted["topics"]),
-            word_count=len(spec["content"].split()),
-            page_count=1,
+            word_count=len(extracted_text.split()),
+            page_count=page_count,
         )
         db.add(doc)
         sync_document_topics(db, subj.id, spec["module_name"], extracted["topics"])
