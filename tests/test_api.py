@@ -591,6 +591,54 @@ def test_concept_notebook_generation_refinement_and_pdf_export(client):
     assert mx_login.status_code == 200
     assert mx_login.json()["user"]["username"] == "mixedcaseuser"
 
+    # Persistent DB strictly rejects unknown username or wrong password
+    assert client.post("/api/auth/login", json={"username": "no_such_user", "password": "Password123"}).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "mixedcaseuser", "password": "WrongPassword"}).status_code == 401
+
+
+def test_ephemeral_container_materialization_and_seamless_login(client, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from backend.routes import auth as auth_routes, deps as deps_routes
+    from backend.services.auth_service import create_session_token
+
+    monkeypatch.setattr(auth_routes, "IS_PERSISTENT_DB", False)
+    monkeypatch.setattr(deps_routes, "IS_PERSISTENT_DB", False)
+
+    # Signed token belonging to a user not yet in this ephemeral container materializes cleanly
+    signed = create_session_token(
+        999,
+        "ephem_student",
+        "Ephemeral Student",
+        "ephem@studybuddy.local",
+        expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+    )
+    me_res = client.get("/api/auth/me", headers={"Authorization": f"Bearer {signed}"})
+    assert me_res.status_code == 200
+    assert me_res.json()["user"]["username"] == "ephem_student"
+
+    # Repeated /api/auth/me still works and preserves session
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {signed}"}).status_code == 200
+
+    # User materialized as __ephemeral__ can Sign In directly with their password, and subsequent wrong password fails
+    login_ok = client.post(
+        "/api/auth/login",
+        json={"username": "ephem_student", "password": "EphemeralPass123"},
+    )
+    assert login_ok.status_code == 200
+    assert login_ok.json()["token"].startswith("sb1.")
+
+    login_bad = client.post(
+        "/api/auth/login",
+        json={"username": "ephem_student", "password": "WrongPassword123"},
+    )
+    assert login_bad.status_code == 401
+
+    login_recheck = client.post(
+        "/api/auth/login",
+        json={"username": "ephem_student", "password": "EphemeralPass123"},
+    )
+    assert login_recheck.status_code == 200
+
 
 
 

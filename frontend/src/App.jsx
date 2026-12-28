@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react'
 import { Menu, Sparkles } from 'lucide-react'
-import { apiRequest, getStoredToken, setStoredToken } from './api/client'
+import { apiRequest, getStoredToken, getStoredUser, setStoredToken, setStoredUser } from './api/client'
 import AuthScreen from './components/AuthScreen'
 import Sidebar, { NAV_ITEMS } from './components/Sidebar'
 
@@ -50,6 +50,7 @@ export default function App() {
   useEffect(() => {
     const handleUnauthorized = (ev) => {
       setStoredToken('')
+      setStoredUser(null)
       setUser(null)
       setAuthNotice(ev?.detail || 'Your session expired. Please sign in again.')
     }
@@ -58,24 +59,59 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    let cancelled = false
     const token = getStoredToken()
     if (!token) {
+      setStoredUser(null)
       setCheckingAuth(false)
-      return
+      return () => { cancelled = true }
     }
-    apiRequest('/api/auth/me', { skipUnauthorizedEvent: true })
+
+    const verifySession = async () => {
+      try {
+        return await apiRequest('/api/auth/me', { skipUnauthorizedEvent: true })
+      } catch (err) {
+        // Retry once after brief delay in case of serverless cold-start transient error
+        if (err?.status !== 401 && err?.status !== 403) {
+          await new Promise((resolve) => setTimeout(resolve, 700))
+          return await apiRequest('/api/auth/me', { skipUnauthorizedEvent: true })
+        }
+        throw err
+      }
+    }
+
+    verifySession()
       .then((res) => {
+        if (cancelled) return
         setUser(res.user)
+        setStoredUser(res.user)
         if (res.user?.preferred_theme) {
           setTheme(res.user.preferred_theme)
         }
       })
-      .catch(() => {
-        setStoredToken('')
-        setUser(null)
-        setAuthNotice('')
+      .catch((err) => {
+        if (cancelled) return
+        if (err?.status === 401 || err?.status === 403) {
+          setStoredToken('')
+          setStoredUser(null)
+          setUser(null)
+          setAuthNotice('')
+          return
+        }
+        // Keep session active across transient network/5xx errors on refresh when cached profile exists
+        const cachedUser = getStoredUser()
+        if (cachedUser) {
+          setUser(cachedUser)
+          if (cachedUser.preferred_theme) setTheme(cachedUser.preferred_theme)
+        }
       })
-      .finally(() => setCheckingAuth(false))
+      .finally(() => {
+        if (!cancelled) setCheckingAuth(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const navigateTo = (target) => {
@@ -118,6 +154,7 @@ export default function App() {
         })
         if (res.token) setStoredToken(res.token)
         setUser(res.user)
+        setStoredUser(res.user)
       } catch {
         // Ignore if offline
       }
@@ -131,6 +168,7 @@ export default function App() {
       // Ignore
     }
     setStoredToken('')
+    setStoredUser(null)
     setUser(null)
     setActiveTab('dashboard')
   }
@@ -156,6 +194,7 @@ export default function App() {
         onAuthenticated={(u) => {
           setAuthNotice('')
           setUser(u)
+          setStoredUser(u)
           setActiveTab('dashboard')
           if (u?.preferred_theme) setTheme(u.preferred_theme)
         }}
@@ -259,7 +298,10 @@ export default function App() {
             {activeTab === 'settings' && (
               <SettingsPage
                 user={user}
-                onUserUpdated={setUser}
+                onUserUpdated={(updated) => {
+                  setUser(updated)
+                  setStoredUser(updated)
+                }}
                 theme={theme}
                 onToggleTheme={handleToggleTheme}
                 onLogout={handleLogout}

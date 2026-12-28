@@ -79,6 +79,47 @@ def _user_payload(user: models.User) -> dict:
     }
 
 
+def _issue_session_and_seed(db: Session, user: models.User) -> dict:
+    """Create a fresh signed session token, seed starter data if needed, and return auth payload."""
+    user.role = "student"
+    exp = _session_expiry()
+    token = create_session_token(
+        user.id, user.username, user.name, user.email, expires_at=exp
+    )
+    user.session_token = token
+    user.session_expires_at = exp
+    db.commit()
+    db.refresh(user)
+    ensure_default_subject(db, user.id)
+    seed_demo_analytics(db, user.id)
+    return {"token": token, "user": _user_payload(user)}
+
+
+def _create_student_user(
+    db: Session,
+    username: str,
+    name: str,
+    email: str,
+    password: str,
+) -> models.User:
+    """Insert a new student user row and flush to obtain its primary key."""
+    user = models.User(
+        username=username,
+        name=name,
+        email=email or f"{username}@studybuddy.local",
+        role="student",
+        is_active=True,
+        password_hash=hash_password(password),
+        session_token="pending",
+        session_expires_at=_session_expiry(),
+        daily_study_goal_hours=2.0,
+        preferred_theme="light",
+    )
+    db.add(user)
+    db.flush()
+    return user
+
+
 @router.post("/register")
 def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     username = payload.username.strip().lower()
@@ -94,66 +135,50 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     existing = db.query(models.User).filter(models.User.username == username).first()
     if existing:
         if not IS_PERSISTENT_DB and existing.password_hash == "__ephemeral__":
-            exp = _session_expiry()
             existing.name = payload.name.strip()
             if email:
                 existing.email = email
             existing.password_hash = hash_password(payload.password)
-            token = create_session_token(
-                existing.id, existing.username, existing.name, existing.email, expires_at=exp
-            )
-            existing.session_token = token
-            existing.session_expires_at = exp
-            db.commit()
-            db.refresh(existing)
-            ensure_default_subject(db, existing.id)
-            seed_demo_analytics(db, existing.id)
-            return {"token": token, "user": _user_payload(existing)}
+            return _issue_session_and_seed(db, existing)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username already exists.")
 
-    exp = _session_expiry()
-    user = models.User(
-        username=username,
-        name=payload.name.strip(),
-        email=email or f"{username}@studybuddy.local",
-        role="student",
-        is_active=True,
-        password_hash=hash_password(payload.password),
-        session_token="pending",
-        session_expires_at=exp,
-        daily_study_goal_hours=2.0,
-        preferred_theme="light",
-    )
-    db.add(user)
-    db.flush()
-    token = create_session_token(
-        user.id, user.username, user.name, user.email, expires_at=exp
-    )
-    user.session_token = token
-    db.commit()
-    db.refresh(user)
-
-    ensure_default_subject(db, user.id)
-    seed_demo_analytics(db, user.id)
-    return {"token": token, "user": _user_payload(user)}
+    user = _create_student_user(db, username, payload.name.strip(), email, payload.password)
+    return _issue_session_and_seed(db, user)
 
 
 @router.post("/login")
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
     username = payload.username.strip().lower()
     user = db.query(models.User).filter(models.User.username == username).first()
-    if not user:
-        detail = (
-            "Account not found on this temporary Vercel server instance. Please click 'Create Account' once (or connect a Postgres database on Vercel for permanent accounts)."
-            if not IS_PERSISTENT_DB
-            else "Invalid username or password."
-        )
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
-    if user.password_hash == "__ephemeral__":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="This temporary server container does not store your password hash. Please click 'Create Account' once with your username & password to re-activate it here.",
-        )
+    if not user or user.password_hash == "__ephemeral__":
+        if not IS_PERSISTENT_DB:
+            # On ephemeral Vercel containers (no Postgres configured), allow seamless Sign In
+            # activation when the container has not yet stored a password hash for this username.
+            if not USERNAME_RE.match(username):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Username must be 3-60 characters using only letters, numbers, '.', '_', or '-'.",
+                )
+            if len(payload.password) < 6:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Password must be at least 6 characters long.",
+                )
+            if user is None:
+                user = _create_student_user(
+                    db,
+                    username,
+                    (payload.username.strip() or username)[:120],
+                    f"{username}@studybuddy.local",
+                    payload.password,
+                )
+            else:
+                user.password_hash = hash_password(payload.password)
+                user.is_active = True
+            return _issue_session_and_seed(db, user)
+
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
+
     if not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
     if not getattr(user, "is_active", True):
@@ -162,18 +187,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
             detail="Your account is currently disabled.",
         )
 
-    user.role = "student"
-    exp = _session_expiry()
-    token = create_session_token(
-        user.id, user.username, user.name, user.email, expires_at=exp
-    )
-    user.session_token = token
-    user.session_expires_at = exp
-    db.commit()
-    db.refresh(user)
-    ensure_default_subject(db, user.id)
-    seed_demo_analytics(db, user.id)
-    return {"token": token, "user": _user_payload(user)}
+    return _issue_session_and_seed(db, user)
 
 
 @router.post("/logout")

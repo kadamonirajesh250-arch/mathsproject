@@ -1,14 +1,38 @@
 const API_BASE = "";
+const TOKEN_KEY = "study_buddy_token";
+const USER_KEY = "study_buddy_user";
 
 export function getStoredToken() {
-  return localStorage.getItem("study_buddy_token") || "";
+  return localStorage.getItem(TOKEN_KEY) || "";
 }
 
 export function setStoredToken(token) {
   if (token) {
-    localStorage.setItem("study_buddy_token", token);
+    localStorage.setItem(TOKEN_KEY, token);
   } else {
-    localStorage.removeItem("study_buddy_token");
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+  }
+}
+
+export function getStoredUser() {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredUser(user) {
+  if (user) {
+    try {
+      localStorage.setItem(USER_KEY, JSON.stringify(user));
+    } catch {
+      // Ignore storage quota errors
+    }
+  } else {
+    localStorage.removeItem(USER_KEY);
   }
 }
 

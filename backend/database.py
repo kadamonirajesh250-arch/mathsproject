@@ -46,7 +46,7 @@ IS_SQLITE = DATABASE_URL.startswith("sqlite")
 IS_PERSISTENT_DB = not (IS_VERCEL and IS_SQLITE)
 engine_kwargs = {"echo": False}
 if IS_SQLITE:
-    engine_kwargs["connect_args"] = {"check_same_thread": False}
+    engine_kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
 else:
     engine_kwargs["pool_pre_ping"] = True
 
@@ -58,6 +58,11 @@ if IS_SQLITE:
     def _set_sqlite_pragma(dbapi_connection, _connection_record):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=15000")
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+        except Exception:
+            pass
         cursor.close()
 
 

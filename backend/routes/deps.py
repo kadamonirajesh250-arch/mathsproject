@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import Depends, Header, HTTPException, Query, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import models
@@ -88,11 +89,18 @@ def get_current_user(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="Your account is currently disabled.",
                     )
-                existing_user.session_token = raw_token
-                existing_user.session_expires_at = exp_dt
-                db.commit()
-                db.refresh(existing_user)
-                ensure_default_subject(db, existing_user.id)
+                if existing_user.session_token != raw_token or existing_user.session_expires_at != exp_dt:
+                    existing_user.session_token = raw_token
+                    existing_user.session_expires_at = exp_dt
+                    try:
+                        db.commit()
+                        db.refresh(existing_user)
+                    except Exception:
+                        db.rollback()
+                try:
+                    ensure_default_subject(db, existing_user.id)
+                except Exception:
+                    db.rollback()
                 return existing_user
 
             # Materialize user in ephemeral serverless container so requests succeed across cold containers
@@ -108,11 +116,21 @@ def get_current_user(
                 daily_study_goal_hours=2.0,
                 preferred_theme="light",
             )
-            db.add(new_user)
-            db.commit()
-            db.refresh(new_user)
-            ensure_default_subject(db, new_user.id)
-            seed_demo_analytics(db, new_user.id)
+            try:
+                db.add(new_user)
+                db.commit()
+                db.refresh(new_user)
+            except IntegrityError:
+                db.rollback()
+                existing_user = db.query(models.User).filter(models.User.username == uname).first()
+                if existing_user:
+                    return existing_user
+                raise
+            try:
+                ensure_default_subject(db, new_user.id)
+                seed_demo_analytics(db, new_user.id)
+            except Exception:
+                db.rollback()
             return new_user
 
     raise HTTPException(
