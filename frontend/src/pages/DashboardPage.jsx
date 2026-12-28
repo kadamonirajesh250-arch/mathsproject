@@ -27,6 +27,8 @@ import { apiRequest } from '../api/client'
 export default function DashboardPage({ onNavigate, onPracticeWeakTopics }) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [loadingStarter, setLoadingStarter] = useState(false)
+  const [starterNotice, setStarterNotice] = useState('')
   const [error, setError] = useState('')
 
   const loadDashboard = async () => {
@@ -38,6 +40,20 @@ export default function DashboardPage({ onNavigate, onPracticeWeakTopics }) {
       setError(err.message)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleLoadStarterWorkspace = async () => {
+    setLoadingStarter(true)
+    setStarterNotice('')
+    try {
+      await apiRequest('/api/auth/load-samples?include_demo_analytics=true', { method: 'POST' })
+      setStarterNotice('Starter multi-subject notes, sample Concept Notebook, flashcards, and progress metrics loaded!')
+      await loadDashboard()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoadingStarter(false)
     }
   }
 
@@ -62,6 +78,39 @@ export default function DashboardPage({ onNavigate, onPracticeWeakTopics }) {
 
   return (
     <div>
+      {starterNotice && <div className="alert alert-success">{starterNotice}</div>}
+
+      {kpis.total_documents === 0 && (
+        <div className="card" style={{ marginBottom: 20, borderLeft: '4px solid var(--primary)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+            <div>
+              <h3 className="card-title" style={{ marginBottom: 4 }}>
+                <Sparkles size={18} color="var(--primary)" /> New Workspace? Load Starter Details Before You Begin
+              </h3>
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: 0 }}>
+                Populate sample multi-subject study notes (Physics, Biology, Computer Science), a Concept Notebook, flashcards, and demo progress charts in one click—or jump straight into uploading your own PDF.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handleLoadStarterWorkspace}
+                disabled={loadingStarter}
+              >
+                <Sparkles size={14} /> {loadingStarter ? 'Loading Starter Data...' : 'Load Starter Notes & Demo'}
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('notebook')}>
+                Open Concept Notebook
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('notes')}>
+                Upload PDF / Search Google
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="grid-kpis">
         {kpiCards.map((k) => {
           const Icon = k.icon

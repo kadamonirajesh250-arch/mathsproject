@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from .. import models
+from ..ai.gemini_client import GeminiService
 from .adaptive_service import compute_revision_status, get_or_create_topic
 from .auth_service import ensure_default_subject
 from .pdf_service import extract_chapters_and_topics, sync_document_topics
@@ -233,6 +234,36 @@ def seed_demo_analytics(db: Session, user_id: int) -> dict:
                     is_favorite=fav,
                 )
             )
+
+    existing_notebooks = db.query(models.ConceptNotebook).filter(models.ConceptNotebook.user_id == user_id).count()
+    if existing_notebooks == 0:
+        starter_prefs = {
+            "real_world_examples": 4,
+            "theory_depth": 3,
+            "simplicity_level": "simple",
+            "learning_style": "analogies",
+            "custom_instruction": "Show clear everyday examples alongside key principles.",
+        }
+        sections = GeminiService()._build_local_notebook(
+            topic="Laws of Thermodynamics & Heat Engines",
+            subject_name="Physics",
+            source_text="First Law of Thermodynamics: Energy cannot be created or destroyed, only transformed. Carnot Efficiency: 1 - (T_C / T_H).",
+            preferences=starter_prefs,
+        )
+        db.add(
+            models.ConceptNotebook(
+                user_id=user_id,
+                subject_id=phys.id,
+                title="Thermodynamics — Starter Concept Notebook",
+                topic="Laws of Thermodynamics & Heat Engines",
+                preferences_json=json.dumps(starter_prefs),
+                sections_json=json.dumps(sections),
+                refinements_json=json.dumps([]),
+                ai_provider="local-fallback",
+                created_at=now,
+                updated_at=now,
+            )
+        )
 
     db.commit()
     return {"status": "ok", "message": "Versatile sample notes and demo analytics loaded."}
