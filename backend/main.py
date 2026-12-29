@@ -99,6 +99,16 @@ def health_check():
 
 
 PRESENTATION_FILE = Path(__file__).resolve().parent / "assets" / "StudyBuddy_Final_Year_Project_Presentation.pptx"
+SLIDES_HTML_FILE = Path(__file__).resolve().parent / "assets" / "slides.html"
+
+
+@app.get("/slides", include_in_schema=False)
+@app.get("/api/slides")
+def view_animated_slides():
+    """Serve the interactive 15-slide animated web presentation."""
+    if not SLIDES_HTML_FILE.is_file():
+        raise HTTPException(status_code=404, detail="Slides page not found.")
+    return FileResponse(SLIDES_HTML_FILE, media_type="text/html; charset=utf-8")
 
 
 @app.get("/api/presentation")

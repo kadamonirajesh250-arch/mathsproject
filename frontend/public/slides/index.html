@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StudyBuddy — 15-Slide Animated Presentation</title>
+  <style>
+    :root {
+      --bg-dark: #0f172a;
+      --indigo: #4f46e5;
+      --indigo-light: #818cf8;
+      --sky: #0284c7;
+      --emerald: #16a34a;
+      --amber: #d97706;
+      --rose: #be123c;
+      --glass: rgba(255, 255, 255, 0.08);
+      --glass-border: rgba(255, 255, 255, 0.16);
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at 15% 20%, #1e1b4b 0%, #0f172a 55%, #090d16 100%);
+      color: var(--text);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    #bgCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+      pointer-events: none;
+    }
+    .ambient-orb {
+      position: fixed;
+      border-radius: 50%;
+      filter: blur(70px);
+      opacity: 0.35;
+      z-index: 0;
+      pointer-events: none;
+      animation: floatOrb 16s ease-in-out infinite alternate;
+    }
+    .orb-1 { width: 420px; height: 420px; background: #4f46e5; top: -110px; left: -90px; }
+    .orb-2 { width: 380px; height: 380px; background: #0284c7; bottom: -120px; right: -80px; animation-delay: -6s; }
+    .orb-3 { width: 280px; height: 280px; background: #7c3aed; top: 40%; left: 55%; opacity: 0.2; animation-delay: -11s; }
+    @keyframes floatOrb {
+      0% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(45px, -30px) scale(1.08); }
+      100% { transform: translate(-30px, 40px) scale(0.95); }
+    }
+    .topbar {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 24px;
+      background: rgba(15, 23, 42, 0.55);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--glass-border);
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1rem; }
+    .brand-dot {
+      width: 12px; height: 12px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--indigo-light), #38bdf8);
+      box-shadow: 0 0 14px rgba(129, 140, 248, 0.9);
+    }
+    .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 7px 14px; border-radius: 999px; font-size: 0.85rem; font-weight: 600;
+      border: 1px solid var(--glass-border); background: var(--glass); color: var(--text);
+      cursor: pointer; text-decoration: none; transition: all 0.2s ease;
+    }
+    .btn:hover { background: rgba(255, 255, 255, 0.16); transform: translateY(-1px); }
+    .btn-primary { background: linear-gradient(135deg, var(--indigo), var(--sky)); border-color: transparent; }
+    .stage {
+      position: relative;
+      z-index: 2;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 28px;
+      min-height: 0;
+    }
+    .slide-card {
+      width: min(1140px, 100%);
+      height: min(610px, 100%);
+      background: rgba(15, 23, 42, 0.68);
+      backdrop-filter: blur(22px);
+      border: 1px solid var(--glass-border);
+      border-radius: 22px;
+      padding: 32px 38px;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+      animation: slideEnter 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+      overflow-y: auto;
+    }
+    @keyframes slideEnter {
+      from { opacity: 0; transform: translateY(18px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .pill {
+      display: inline-block;
+      align-self: flex-start;
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      background: rgba(79, 70, 229, 0.28);
+      border: 1px solid rgba(129, 140, 248, 0.45);
+      color: #c7d2fe;
+      margin-bottom: 12px;
+    }
+    h1.slide-title { font-size: clamp(1.45rem, 2.6vw, 2.15rem); font-weight: 800; margin-bottom: 20px; }
+    .hero-title { font-size: clamp(2.2rem, 4.2vw, 3.3rem); font-weight: 900; margin-bottom: 10px; }
+    .hero-sub { font-size: clamp(1.1rem, 2vw, 1.55rem); color: #c7d2fe; margin-bottom: 28px; font-weight: 600; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 18px; flex: 1; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; flex: 1; }
+    .box {
+      background: rgba(255, 255, 255, 0.055);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      border-radius: 16px;
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      animation: cardPop 0.5s ease both;
+    }
+    .box:nth-child(2) { animation-delay: 0.08s; }
+    .box:nth-child(3) { animation-delay: 0.16s; }
+    .box:nth-child(4) { animation-delay: 0.24s; }
+    .box:nth-child(5) { animation-delay: 0.30s; }
+    .box:nth-child(6) { animation-delay: 0.36s; }
+    @keyframes cardPop {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .box h3 { font-size: 1.08rem; font-weight: 700; color: #e0e7ff; }
+    .box ul { list-style: none; display: flex; flex-direction: column; gap: 9px; color: var(--muted); font-size: 0.96rem; line-height: 1.45; }
+    .box li strong { color: #fff; }
+    .tier-row {
+      display: flex; align-items: center; gap: 16px; padding: 14px 18px;
+      border-radius: 14px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.13);
+    }
+    .tier-badge {
+      min-width: 170px; text-align: center; padding: 8px 12px; border-radius: 10px;
+      font-weight: 700; font-size: 0.92rem; background: rgba(79,70,229,0.35); color: #e0e7ff;
+    }
+    table.tech { width: 100%; border-collapse: collapse; font-size: 0.96rem; }
+    table.tech th, table.tech td { padding: 12px 14px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.12); }
+    table.tech th { color: #a5b4fc; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .footer-nav {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 28px;
+      background: rgba(15, 23, 42, 0.65);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid var(--glass-border);
+    }
+    .dots { display: flex; gap: 7px; flex-wrap: wrap; justify-content: center; }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%; border: none; cursor: pointer;
+      background: rgba(255, 255, 255, 0.25); transition: all 0.2s;
+    }
+    .dot.active { width: 26px; border-radius: 999px; background: linear-gradient(90deg, var(--indigo-light), #38bdf8); }
+  </style>
+</head>
+<body>
+  <canvas id="bgCanvas"></canvas>
+  <div class="ambient-orb orb-1"></div>
+  <div class="ambient-orb orb-2"></div>
+  <div class="ambient-orb orb-3"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>StudyBuddy — Interactive Project Presentation (15 Slides)</span>
+    </div>
+    <div class="actions">
+      <a class="btn" href="/">Open App</a>
+      <a class="btn btn-primary" href="/api/presentation" download="StudyBuddy_Final_Year_Project_Presentation.pptx">Download PPTX (15 Slides)</a>
+      <button class="btn" onclick="toggleFullscreen()">Fullscreen</button>
+    </div>
+  </header>
+
+  <main class="stage" id="stage"></main>
+
+  <footer class="footer-nav">
+    <button class="btn" onclick="prevSlide()">← Previous</button>
+    <div class="dots" id="dots"></div>
+    <div style="display:flex;align-items:center;gap:12px;">
+      <span id="counter" style="font-size:0.88rem;color:var(--muted);font-weight:600;">1 / 15</span>
+      <button class="btn" onclick="nextSlide()">Next →</button>
+    </div>
+  </footer>
+
+  <script>
+    const SLIDES = [
+      {
+        pill: "Final Year Project",
+        hero: true,
+        title: "StudyBuddy",
+        subtitle: "Smart Student Learning and Academic Management System",
+        render: () => `
+          <div class="grid-2">
+            <div class="box" style="border-top:3px solid #818cf8;">
+              <h3>Platform Architecture</h3>
+              <ul>
+                <li>• <strong>Frontend:</strong> React 18 + Vite + Recharts</li>
+                <li>• <strong>Backend:</strong> FastAPI + Signed sb1. Tokens</li>
+                <li>• <strong>AI Engine:</strong> Google Gemini + Offline Fallback</li>
+                <li>• <strong>Database:</strong> 15 Relational Tables (SQLite / Postgres)</li>
+              </ul>
+            </div>
+            <div class="box" style="border-top:3px solid #38bdf8;">
+              <h3>Key Modules</h3>
+              <ul>
+                <li>• Unified Store-Once Notes Library</li>
+                <li>• Adaptive Concept Notebooks</li>
+                <li>• Multi-Document Quizzes & History</li>
+                <li>• Role-Based Admin Portal (Admin & Settings)</li>
+              </ul>
+            </div>
+          </div>`
+      },
+      {
+        pill: "Problem & Solution",
+        title: "Existing Study Challenges vs. StudyBuddy",
+        render: () => `
+          <div class="grid-2">
+            <div class="box" style="border-top:3px solid #f43f5e;">
+              <h3>Current Challenges</h3>
+              <ul>
+                <li>• <strong>Scattered Notes:</strong> PDFs stay disorganized across folders.</li>
+                <li>• <strong>Fixed Modules:</strong> Locked to static subject syllabi.</li>
+                <li>• <strong>Passive Reading:</strong> Hard to detect weak topics early.</li>
+                <li>• <strong>No Admin Tracking:</strong> Zero visibility into student quiz marks.</li>
+              </ul>
+            </div>
+            <div class="box" style="border-top:3px solid #22c55e;">
+              <h3>StudyBuddy Solution</h3>
+              <ul>
+                <li>• <strong>Store Once Library:</strong> Upload PDFs once; reuse everywhere.</li>
+                <li>• <strong>Any Subject:</strong> Custom subjects, PDFs & pasted notes.</li>
+                <li>• <strong>Adaptive Learning:</strong> Quizzes & Notebooks adapt dynamically.</li>
+                <li>• <strong>Admin Portal:</strong> Live quiz marks, spotlights & updates.</li>
+              </ul>
+            </div>
+          </div>`
+      },
+      {
+        pill: "Objectives",
+        title: "Core Project Objectives",
+        render: () => `
+          <div class="grid-3">
+            <div class="box" style="border-top:3px solid #818cf8;"><h3>1. Unified Notes Hub</h3><ul><li>• Store PDFs & notes once.</li><li>• Update PDFs anytime cleanly.</li></ul></div>
+            <div class="box" style="border-top:3px solid #38bdf8;"><h3>2. Concept Notebooks</h3><ul><li>• Tune examples vs. theory (1–5).</li><li>• Refine & export as PDF.</li></ul></div>
+            <div class="box" style="border-top:3px solid #22c55e;"><h3>3. Adaptive Quizzes</h3><ul><li>• Quiz across chosen documents.</li><li>• Review full Quiz History.</li></ul></div>
+            <div class="box" style="border-top:3px solid #f59e0b;"><h3>4. AI Tutor & Search</h3><ul><li>• Document-grounded Q&A chat.</li><li>• Google PDF resource finder.</li></ul></div>
+            <div class="box" style="border-top:3px solid #a855f7;"><h3>5. Analytics & Planner</h3><ul><li>• Track scores, hours & streaks.</li><li>• Export Power BI CSV datasets.</li></ul></div>
+            <div class="box" style="border-top:3px solid #f43f5e;"><h3>6. Admin Control</h3><ul><li>• New students start at zero.</li><li>• Track quiz marks & updates.</li></ul></div>
+          </div>`
+      },
+      {
+        pill: "Architecture",
+        title: "Three-Tier System Architecture",
+        render: () => `
+          <div style="display:flex;flex-direction:column;gap:14px;flex:1;justify-content:center;">
+            <div class="tier-row"><div class="tier-badge">Frontend UI</div><div>React 18 + Vite 5 + Recharts (Light/Dark responsive SPA)</div></div>
+            <div class="tier-row"><div class="tier-badge">API & Security</div><div>FastAPI + Pydantic v2 + Signed sb1. Tokens + RBAC</div></div>
+            <div class="tier-row"><div class="tier-badge">AI & Services</div><div>Google Gemini + Offline Fallback + pypdf + Planner</div></div>
+            <div class="tier-row"><div class="tier-badge">Database Layer</div><div>SQLAlchemy ORM (15 tables) + SQLite WAL / PostgreSQL</div></div>
+          </div>`
+      },
+      {
+        pill: "Tech Stack",
+        title: "Technologies Used",
+        render: () => `
+          <div class="box">
+            <table class="tech">
+              <thead><tr><th>Layer</th><th>Technologies</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td><strong>Frontend</strong></td><td>React 18, Vite 5, Recharts, Lucide</td><td>Responsive UI & interactive charts</td></tr>
+                <tr><td><strong>Backend</strong></td><td>FastAPI, Uvicorn, Pydantic v2</td><td>REST APIs & input validation</td></tr>
+                <tr><td><strong>AI & PDFs</strong></td><td>Google GenAI SDK, pypdf, HTTPX</td><td>AI synthesis & PDF extraction</td></tr>
+                <tr><td><strong>Database</strong></td><td>SQLAlchemy 2, SQLite, PostgreSQL</td><td>Relational data & file blobs</td></tr>
+                <tr><td><strong>Testing & Cloud</strong></td><td>Pytest, Chrome CDP, Vercel</td><td>QA automation & public hosting</td></tr>
+              </tbody>
+            </table>
+          </div>`
+      },
+      {
+        pill: "Database",
+        title: "15 Relational Tables (SQLAlchemy ORM)",
+        render: () => `
+          <div class="grid-2">
+            <div class="box" style="border-top:3px solid #818cf8;"><h3>Users & Subjects</h3><ul><li>• Users (student & admin roles)</li><li>• Subjects (any custom subject)</li></ul></div>
+            <div class="box" style="border-top:3px solid #38bdf8;"><h3>Notes & Notebooks</h3><ul><li>• Documents (text + PDF file_blob)</li><li>• Notes & ConceptNotebooks</li></ul></div>
+            <div class="box" style="border-top:3px solid #22c55e;"><h3>Quizzes & Mastery</h3><ul><li>• Quizzes, Questions & QuizResults</li><li>• Topics, Flashcards & RevisionHistory</li></ul></div>
+            <div class="box" style="border-top:3px solid #f59e0b;"><h3>Tutor & Planning</h3><ul><li>• ChatMessages & TeachSessions</li><li>• StudyPlans & StudySessions</li></ul></div>
+          </div>`
+      },
+      {
+        pill: "Notes Studio",
+        title: "Notes Library, PDF Search & AI Creator",
+        render: () => `
+          <div class="grid-3">
+            <div class="box" style="border-top:3px solid #818cf8;"><h3>Store & Update PDFs</h3><ul><li>• Upload PDF/TXT or paste notes.</li><li>• Replace PDFs in-place cleanly.</li><li>• Shared across quizzes & chat.</li></ul></div>
+            <div class="box" style="border-top:3px solid #38bdf8;"><h3>Google PDF Finder</h3><ul><li>• Search any topic or subject.</li><li>• Instant Google PDF download links.</li><li>• Academic & lecture note filters.</li></ul></div>
+            <div class="box" style="border-top:3px solid #22c55e;"><h3>Agent Note Creator</h3><ul><li>• Generate structured topic notes.</li><li>• Create multi-topic PDFs in 1 click.</li><li>• AI Summarizer (Simple / Exam).</li></ul></div>
+          </div>`
+      },
+      {
+        pill: "Concept Notebook",
+        title: "Adaptive Concept Notebooks",
+        render: () => `
+          <div class="grid-2">
+            <div class="box" style="border-top:3px solid #818cf8;"><h3>Learner Preference Controls</h3><ul><li>• <strong>Examples Slider:</strong> Real-world analogies depth (1–5).</li><li>• <strong>Theory Slider:</strong> Formal concepts & formulas (1–5).</li><li>• <strong>Style Modes:</strong> Simple, Balanced, or Exam focus.</li></ul></div>
+            <div class="box" style="border-top:3px solid #22c55e;"><h3>Refinement & PDF Export</h3><ul><li>• <strong>AI Adaptation:</strong> Refine notebooks via text prompts.</li><li>• <strong>Grounded Content:</strong> Optionally attaches stored PDFs.</li><li>• <strong>PDF Download:</strong> Export tailored notebook as PDF.</li></ul></div>
+          </div>`
+      },
+      {
+        pill: "Practice Hub",
+        title: "Multi-Document Quizzes & Flashcards",
+        render: () => `
+          <div class="grid-2">
+            <div class="box" style="border-top:3px solid #818cf8;"><h3>Multi-Doc Quiz Engine</h3><ul><li>• Select multiple PDFs & specific topics.</li><li>• 5 formats: MCQ, T/F, Fill-Blank, Short & Match.</li><li>• Full Quiz History, Q&A review & retakes.</li></ul></div>
+            <div class="box" style="border-top:3px solid #f59e0b;"><h3>Flashcards & Weak Drill</h3><ul><li>• Auto-generate flashcards from stored PDFs.</li><li>• Easy / Medium / Difficult spaced repetition.</li><li>• 1-click Practice My Weak Topics mode.</li></ul></div>
+          </div>`
+      },
+      {
+        pill: "AI Tutor",
+        title: "Ask Study Buddy & Teach-Me Mode",
+        render: () => `
+          <div class="grid-2">
+            <div class="box" style="border-top:3px solid #38bdf8;"><h3>Ask Study Buddy (RAG Chat)</h3><ul><li>• Retrieves snippets from uploaded PDFs.</li><li>• Shows document title & topic citations.</li><li>• Warns clearly when outside stored notes.</li></ul></div>
+            <div class="box" style="border-top:3px solid #22c55e;"><h3>Teach-Me (Active Recall)</h3><ul><li>• AI prompts learner to explain a topic.</li><li>• Evaluates accuracy and missing concepts.</li><li>• Asks follow-up questions to reinforce learning.</li></ul></div>
+          </div>`
+      },
+      {
+        pill: "Progress & Planning",
+        title: "Analytics, Study Planner & Power BI",
+        render: () => `
+          <div class="grid-3">
+            <div class="box" style="border-top:3px solid #818cf8;"><h3>KPI Dashboard</h3><ul><li>• 6 metrics: Docs, Topics & Quizzes.</li><li>• Average score, hours & streaks.</li><li>• Recharts weekly trend visuals.</li></ul></div>
+            <div class="box" style="border-top:3px solid #f59e0b;"><h3>Study Planner</h3><ul><li>• Generates daily revision tasks.</li><li>• Prioritizes weak quiz topics.</li><li>• Auto-reschedules missed tasks.</li></ul></div>
+            <div class="box" style="border-top:3px solid #22c55e;"><h3>Power BI Exports</h3><ul><li>• Downloads 5 structured CSV files.</li><li>• Includes Power BI setup README.</li><li>• Isolated per student account.</li></ul></div>
+          </div>`
+      },
+      {
+        pill: "Admin Portal",
+        title: "Zero Onboarding, Spotlights & Admin Control",
+        render: () => `
+          <div class="grid-2">
+            <div class="box" style="border-top:3px solid #818cf8;"><h3>Clean Admin Workspace</h3><ul><li>• Dedicated Admin Dashboard & Settings only.</li><li>• New student signups start cleanly at 0.</li><li>• Registered students appear live in Admin.</li><li>• 4 Spotlights: Top, Weak, Active & Newest.</li></ul></div>
+            <div class="box" style="border-top:3px solid #f43f5e;"><h3>Student Monitoring & Actions</h3><ul><li>• View quiz marks & question answers.</li><li>• Track updated PDFs, notebooks & plans.</li><li>• Suspend, reset password, delete & export CSV.</li><li>• Distribute PDFs to all or single students.</li></ul></div>
+          </div>`
+      },
+      {
+        pill: "Security",
+        title: "Authentication, RBAC & Cloud Reliability",
+        render: () => `
+          <div class="grid-2">
+            <div class="box" style="border-top:3px solid #818cf8;"><h3>Password Security</h3><ul><li>• PBKDF2-SHA256 (100k iterations).</li><li>• Token rotation on password update.</li></ul></div>
+            <div class="box" style="border-top:3px solid #38bdf8;"><h3>Session Persistence</h3><ul><li>• HMAC-signed 7-day sb1. tokens.</li><li>• Retry guard keeps logins on refresh.</li></ul></div>
+            <div class="box" style="border-top:3px solid #22c55e;"><h3>Role-Based Access</h3><ul><li>• Admin routes enforce HTTP 403.</li><li>• Strict input & file-size checks.</li></ul></div>
+            <div class="box" style="border-top:3px solid #f59e0b;"><h3>Serverless Readiness</h3><ul><li>• PDF file_blob survives restarts.</li><li>• SQLite WAL + PostgreSQL ready.</li></ul></div>
+          </div>`
+      },
+      {
+        pill: "Live Demo & QA",
+        title: "Live Application Verification & Highlights",
+        render: () => `
+          <div class="grid-2">
+            <div class="box" style="border-top:3px solid #818cf8;"><h3>Verified Endpoints & UI</h3><ul><li>• <strong>Backend Tests:</strong> 12 / 12 Pytest suites passing.</li><li>• <strong>Headless Chrome:</strong> 0 runtime errors & 0 console errors.</li><li>• <strong>Live Links:</strong> StudyBuddy App, Admin Portal & PPTX Download.</li></ul></div>
+            <div class="box" style="border-top:3px solid #22c55e;"><h3>Updated Portals</h3><ul><li>• <strong>Student View:</strong> 8 clean workspace tabs with Recharts KPIs.</li><li>• <strong>Admin View:</strong> Dedicated Admin Dashboard & Settings only.</li><li>• <strong>Zero Onboarding:</strong> Fresh students start at 0 across all metrics.</li></ul></div>
+          </div>`
+      },
+      {
+        pill: "Conclusion",
+        title: "Summary, Limitations & Future Scope",
+        render: () => `
+          <div class="grid-3">
+            <div class="box" style="border-top:3px solid #22c55e;"><h3>Conclusion</h3><ul><li>• Unified AI study ecosystem.</li><li>• Works across any subject.</li><li>• Tested & cloud-deployed.</li></ul></div>
+            <div class="box" style="border-top:3px solid #f59e0b;"><h3>Limitations</h3><ul><li>• Vercel SQLite resets on cold starts.</li><li>• Scanned image PDFs need OCR.</li><li>• Offline mode is rule-based.</li></ul></div>
+            <div class="box" style="border-top:3px solid #818cf8;"><h3>Future Scope</h3><ul><li>• Managed PostgreSQL cloud DB.</li><li>• OCR for handwritten notes.</li><li>• Peer study groups & mobile app.</li></ul></div>
+          </div>`
+      }
+    ];
+
+    let cur = 0;
+    const stage = document.getElementById("stage");
+    const dotsEl = document.getElementById("dots");
+    const counterEl = document.getElementById("counter");
+
+    function renderSlide() {
+      const s = SLIDES[cur];
+      stage.innerHTML = `
+        <section class="slide-card" key="${cur}">
+          <span class="pill">${s.pill}</span>
+          ${s.hero
+            ? `<h1 class="hero-title">${s.title}</h1><p class="hero-sub">${s.subtitle}</p>`
+            : `<h1 class="slide-title">${s.title}</h1>`}
+          ${s.render()}
+        </section>`;
+      dotsEl.innerHTML = SLIDES.map((_, i) => `<button class="dot ${i === cur ? "active" : ""}" onclick="goSlide(${i})" aria-label="Slide ${i + 1}"></button>`).join("");
+      counterEl.textContent = `${cur + 1} / ${SLIDES.length}`;
+    }
+
+    function goSlide(i) { cur = (i + SLIDES.length) % SLIDES.length; renderSlide(); }
+    function nextSlide() { goSlide(cur + 1); }
+    function prevSlide() { goSlide(cur - 1); }
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === " ") nextSlide();
+      if (e.key === "ArrowLeft") prevSlide();
+    });
+
+    // Animated Canvas particle + constellation background
+    const canvas = document.getElementById("bgCanvas");
+    const ctx = canvas.getContext("2d");
+    let pts = [];
+    function resize() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      pts = Array.from({ length: 48 }, () => ({
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        vx: (Math.random() - 0.5) * 0.65,
+        vy: (Math.random() - 0.5) * 0.65,
+        r: 1.5 + Math.random() * 2.5,
+      }));
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    function animate() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        a.x += a.vx; a.y += a.vy;
+        if (a.x < 0 || a.x > canvas.width) a.vx *= -1;
+        if (a.y < 0 || a.y > canvas.height) a.vy *= -1;
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(129, 140, 248, 0.55)";
+        ctx.fill();
+        for (let j = i + 1; j < pts.length; j++) {
+          const b = pts[j];
+          const dx = a.x - b.x, dy = a.y - b.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 140) {
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.strokeStyle = `rgba(56, 189, 248, ${0.18 * (1 - dist / 140)})`;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        }
+      }
+      requestAnimationFrame(animate);
+    }
+    animate();
+    renderSlide();
+  </script>
+</body>
+</html>

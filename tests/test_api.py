@@ -44,6 +44,9 @@ def test_health_and_auth_guard(client):
     pptx_res = client.get("/api/presentation")
     assert pptx_res.status_code == 200
     assert pptx_res.content[:2] == b"PK"
+    slides_res = client.get("/api/slides")
+    assert slides_res.status_code == 200
+    assert "bgCanvas" in slides_res.text
 
 
 def test_new_student_starts_at_all_zeros_and_optional_samples(client, auth_headers):
