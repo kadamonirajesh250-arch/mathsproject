@@ -10,7 +10,7 @@ from .. import models
 from ..ai.gemini_client import GeminiService
 from ..database import UPLOADS_DIR
 from .adaptive_service import compute_revision_status, get_or_create_topic
-from .auth_service import ensure_default_subject
+from .auth_service import ensure_default_subject, hash_password
 from .planner_service import generate_study_tasks
 from .pdf_service import (
     build_text_pdf_bytes,
@@ -896,3 +896,402 @@ def seed_demo_analytics(db: Session, user_id: int) -> dict:
 
     db.commit()
     return {"status": "ok", "message": "20 uploaded PDFs, previous quizzes, flashcards, concept notebooks, and study plan loaded."}
+
+
+def _seed_sample_doc_for_user(
+    db: Session,
+    user_id: int,
+    spec: dict,
+    created_at: datetime,
+) -> models.Document:
+    subj = _get_or_create_subject(db, user_id, spec["subject"], spec["color"])
+    sections = _content_to_pdf_sections(spec["content"])
+    pdf_bytes = build_text_pdf_bytes(spec["title"], sections)
+    slug = re.sub(r"[^A-Za-z0-9\-]+", "_", spec["title"]).strip("_")[:50] or "study_notes"
+    pdf_filename = f"{slug}.pdf"
+    dest_path = safe_upload_path(UPLOADS_DIR, f"{user_id}_cohort", pdf_filename)
+    try:
+        dest_path.write_bytes(pdf_bytes)
+    except Exception:
+        pass
+    meta = extract_chapters_and_topics(spec["content"], [], doc_title=spec["title"])
+    doc = models.Document(
+        user_id=user_id,
+        subject_id=subj.id,
+        module_name=spec["module_name"],
+        title=spec["title"],
+        filename=pdf_filename,
+        file_type="pdf",
+        file_path=str(dest_path),
+        file_blob=pdf_bytes,
+        extracted_text=spec["content"],
+        extracted_chapters_json=json.dumps(meta["chapters"]),
+        extracted_topics_json=json.dumps(meta["topics"]),
+        word_count=len(spec["content"].split()),
+        page_count=1,
+        created_at=created_at,
+    )
+    db.add(doc)
+    db.flush()
+    sync_document_topics(db, subj.id, spec["module_name"], meta["topics"])
+    return doc
+
+
+def _seed_sample_quiz_attempt(
+    db: Session,
+    user_id: int,
+    subject_id: int,
+    module_name: str,
+    title: str,
+    difficulty: str,
+    questions_spec: List[dict],
+    completed_at: datetime,
+    time_spent: int = 120,
+) -> None:
+    qz = models.Quiz(
+        user_id=user_id,
+        subject_id=subject_id,
+        module_name=module_name,
+        topic_name=questions_spec[0]["topic"],
+        title=title,
+        difficulty=difficulty,
+        question_count=len(questions_spec),
+        question_types_json='["mcq"]',
+        created_at=completed_at,
+    )
+    db.add(qz)
+    db.flush()
+
+    correct_cnt = 0
+    wrong_cnt = 0
+    details = []
+    for q_spec in questions_spec:
+        topic_obj = get_or_create_topic(db, subject_id, q_spec["topic"], module_name)
+        is_ok = q_spec["given"].strip().lower() == q_spec["correct"].strip().lower()
+        if is_ok:
+            correct_cnt += 1
+        else:
+            wrong_cnt += 1
+        q_row = models.Question(
+            quiz_id=qz.id,
+            topic_id=topic_obj.id,
+            topic_name=topic_obj.name,
+            question_type="mcq",
+            difficulty=difficulty,
+            question_text=q_spec["text"],
+            options_json=json.dumps(q_spec["options"]),
+            correct_answer=q_spec["correct"],
+            explanation=q_spec["explanation"],
+            attempts=1,
+            correct_count=1 if is_ok else 0,
+            incorrect_count=0 if is_ok else 1,
+            last_revised_at=completed_at,
+        )
+        db.add(q_row)
+        db.flush()
+        topic_obj.total_attempts += 1
+        if is_ok:
+            topic_obj.correct_attempts += 1
+        else:
+            topic_obj.incorrect_attempts += 1
+        topic_obj.accuracy = round((topic_obj.correct_attempts / topic_obj.total_attempts) * 100.0, 1)
+        topic_obj.revision_status = compute_revision_status(topic_obj.total_attempts, topic_obj.accuracy)
+        topic_obj.last_revised_at = completed_at
+        details.append({
+            "id": q_row.id,
+            "topic_name": topic_obj.name,
+            "question_type": "mcq",
+            "difficulty": difficulty,
+            "question_text": q_row.question_text,
+            "options": q_spec["options"],
+            "correct_answer": q_row.correct_answer,
+            "explanation": q_row.explanation,
+            "user_answer": q_spec["given"],
+            "is_correct": is_ok,
+        })
+
+    total_q = len(questions_spec)
+    score_pct = round((correct_cnt / total_q) * 100.0, 1)
+    db.add(
+        models.QuizResult(
+            quiz_id=qz.id,
+            user_id=user_id,
+            subject_id=subject_id,
+            score_percent=score_pct,
+            correct_answers=correct_cnt,
+            wrong_answers=wrong_cnt,
+            total_questions=total_q,
+            answers_json=json.dumps(details),
+            time_spent_seconds=time_spent,
+            completed_at=completed_at,
+        )
+    )
+
+
+def seed_sample_cohort_for_admin(db: Session) -> dict:
+    """Create 4 realistic showcase student accounts so Admin Dashboard highlights student details & marks."""
+    now = datetime.now(timezone.utc)
+    demo_pw_hash = hash_password("StudyBuddyDemo2026!")
+
+    cohort_specs = [
+        {
+            "username": "ananya_cs",
+            "name": "Ananya Sharma",
+            "email": "ananya.cs@studybuddy.local",
+            "goal": 3.5,
+            "note_indices": [0, 5, 3],
+            "quiz": {
+                "title": "Algorithms & Graph Search Assessment",
+                "difficulty": "Hard",
+                "days_ago": 1,
+                "questions": [
+                    {
+                        "topic": "Breadth-First Search (BFS)",
+                        "text": "Which data structure does BFS use to traverse graph levels?",
+                        "options": ["FIFO Queue", "LIFO Stack", "Min Heap", "Hash Set"],
+                        "correct": "FIFO Queue",
+                        "given": "FIFO Queue",
+                        "explanation": "BFS explores neighbors level-by-level with a FIFO queue.",
+                    },
+                    {
+                        "topic": "A* Heuristic Search",
+                        "text": "What condition guarantees A* finds an optimal path?",
+                        "options": ["Admissible heuristic", "Random branching", "Zero depth limit", "BFS tie-break"],
+                        "correct": "Admissible heuristic",
+                        "given": "Admissible heuristic",
+                        "explanation": "An admissible heuristic never overestimates true remaining cost.",
+                    },
+                    {
+                        "topic": "Eigenvalues and Eigenvectors",
+                        "text": "Eigenvalues are the roots of which matrix polynomial?",
+                        "options": ["det(A - lambda*I) = 0", "trace(A + I) = 0", "A^T = -A", "rank(A) = 0"],
+                        "correct": "det(A - lambda*I) = 0",
+                        "given": "det(A - lambda*I) = 0",
+                        "explanation": "Solving det(A - lambda*I) = 0 gives eigenvalues.",
+                    },
+                ],
+            },
+            "notebook": ("Graph Search & A* Intuition", "A* Heuristic Search"),
+            "sessions": [("reading", 75, 2, "Uploaded Graph Search & Trees PDFs"), ("quiz", 35, 1, "Completed Algorithms Assessment")],
+            "cards": 4,
+            "has_plan": True,
+        },
+        {
+            "username": "rohan_phy",
+            "name": "Rohan Verma",
+            "email": "rohan.phy@studybuddy.local",
+            "goal": 2.5,
+            "note_indices": [2, 12],
+            "quiz": {
+                "title": "Thermodynamics & Classical Mechanics Quiz",
+                "difficulty": "Medium",
+                "days_ago": 2,
+                "questions": [
+                    {
+                        "topic": "First Law of Thermodynamics",
+                        "text": "According to the First Law, internal energy change equals:",
+                        "options": ["Q - W", "Q + P", "T_C / T_H", "m * a"],
+                        "correct": "Q - W",
+                        "given": "Q - W",
+                        "explanation": "Delta U = Q - W relates heat added and work done.",
+                    },
+                    {
+                        "topic": "Carnot Efficiency",
+                        "text": "Which ratio sets maximum Carnot engine efficiency 1 - (T_C / T_H)?",
+                        "options": ["Cold to hot Kelvin temperatures", "Mass to volume", "Force to area", "Work to charge"],
+                        "correct": "Cold to hot Kelvin temperatures",
+                        "given": "Cold to hot Kelvin temperatures",
+                        "explanation": "Carnot efficiency depends on absolute reservoir temperatures.",
+                    },
+                    {
+                        "topic": "Work and Kinetic Energy",
+                        "text": "Mechanical work equals the net change in which quantity?",
+                        "options": ["Kinetic energy", "Entropy", "Specific heat", "Momentum squared"],
+                        "correct": "Kinetic energy",
+                        "given": "Entropy",
+                        "explanation": "The work-energy theorem equates net work with change in kinetic energy.",
+                    },
+                ],
+            },
+            "notebook": ("Thermodynamics Real-World Guide", "Laws of Thermodynamics"),
+            "sessions": [("reading", 55, 3, "Studied Thermodynamics Laws"), ("notebook", 40, 1, "Refined Thermodynamics Concept Notebook")],
+            "cards": 2,
+            "has_plan": False,
+        },
+        {
+            "username": "priya_bio",
+            "name": "Priya Nair",
+            "email": "priya.bio@studybuddy.local",
+            "goal": 2.0,
+            "note_indices": [1, 11],
+            "quiz": {
+                "title": "Cell Biology & Genetics Check",
+                "difficulty": "Medium",
+                "days_ago": 1,
+                "questions": [
+                    {
+                        "topic": "Calvin Cycle",
+                        "text": "Where in the chloroplast does the Calvin Cycle take place?",
+                        "options": ["Stroma", "Mitochondrial matrix", "Nucleolus", "Ribosome"],
+                        "correct": "Stroma",
+                        "given": "Mitochondrial matrix",
+                        "explanation": "The Calvin Cycle fixes CO2 inside the chloroplast stroma.",
+                    },
+                    {
+                        "topic": "DNA Structure & Replication",
+                        "text": "Which base pairs with Adenine (A) in double-stranded DNA?",
+                        "options": ["Thymine (T)", "Cytosine (C)", "Guanine (G)", "Uracil (U)"],
+                        "correct": "Thymine (T)",
+                        "given": "Cytosine (C)",
+                        "explanation": "A pairs with T and C pairs with G in DNA.",
+                    },
+                    {
+                        "topic": "Photosynthesis Overview",
+                        "text": "Which organelle performs photosynthesis in plant cells?",
+                        "options": ["Chloroplast", "Golgi body", "Lysosome", "Centriole"],
+                        "correct": "Chloroplast",
+                        "given": "Chloroplast",
+                        "explanation": "Chloroplasts capture solar energy via chlorophyll.",
+                    },
+                ],
+            },
+            "notebook": None,
+            "sessions": [("reading", 45, 2, "Reviewed Biology & Genetics PDFs"), ("quiz", 25, 1, "Attempted Cell Biology Check")],
+            "cards": 2,
+            "has_plan": False,
+        },
+        {
+            "username": "kabir_math",
+            "name": "Kabir Patel",
+            "email": "kabir.math@studybuddy.local",
+            "goal": 2.0,
+            "note_indices": [],
+            "quiz": None,
+            "notebook": None,
+            "sessions": [],
+            "cards": 0,
+            "has_plan": False,
+        },
+    ]
+
+    created = 0
+    for idx, spec in enumerate(cohort_specs):
+        existing = db.query(models.User).filter(models.User.username == spec["username"]).first()
+        if existing:
+            continue
+        user = models.User(
+            username=spec["username"],
+            name=spec["name"],
+            email=spec["email"],
+            role="student",
+            is_active=True,
+            password_hash=demo_pw_hash,
+            daily_study_goal_hours=spec["goal"],
+            preferred_theme="light",
+            created_at=now - timedelta(days=5 - idx),
+        )
+        db.add(user)
+        db.flush()
+        default_subj = ensure_default_subject(db, user.id)
+
+        first_doc = None
+        for n_i in spec["note_indices"]:
+            d = _seed_sample_doc_for_user(db, user.id, VERSATILE_SAMPLE_NOTES[n_i], now - timedelta(days=3 - idx))
+            if first_doc is None:
+                first_doc = d
+
+        target_subj_id = first_doc.subject_id if first_doc else default_subj.id
+        if spec["quiz"]:
+            qz = spec["quiz"]
+            _seed_sample_quiz_attempt(
+                db,
+                user.id,
+                target_subj_id,
+                "Core Study",
+                qz["title"],
+                qz["difficulty"],
+                qz["questions"],
+                now - timedelta(days=qz["days_ago"]),
+            )
+
+        if spec["notebook"]:
+            nb_title, nb_topic = spec["notebook"]
+            prefs = {
+                "real_world_examples": 4,
+                "theory_depth": 3,
+                "simplicity_level": "simple",
+                "learning_style": "analogies",
+            }
+            sections = GeminiService()._build_local_notebook(nb_topic, "Core Study", nb_topic, prefs)
+            db.add(
+                models.ConceptNotebook(
+                    user_id=user.id,
+                    subject_id=target_subj_id,
+                    title=nb_title,
+                    topic=nb_topic,
+                    preferences_json=json.dumps(prefs),
+                    sections_json=json.dumps(sections),
+                    refinements_json=json.dumps([{"instruction": "Added clear real-world analogies"}]),
+                    ai_provider="local-fallback",
+                    created_at=now - timedelta(days=2),
+                    updated_at=now - timedelta(hours=8),
+                )
+            )
+
+        for act, mins, d_ago, note_txt in spec["sessions"]:
+            db.add(
+                models.StudySession(
+                    user_id=user.id,
+                    subject_id=target_subj_id,
+                    activity_type=act,
+                    duration_minutes=mins,
+                    notes=note_txt,
+                    started_at=now - timedelta(days=d_ago),
+                    created_at=now - timedelta(days=d_ago),
+                )
+            )
+
+        for c_i in range(spec["cards"]):
+            db.add(
+                models.Flashcard(
+                    user_id=user.id,
+                    subject_id=target_subj_id,
+                    module_name="Core Study",
+                    topic_name=spec["name"].split()[0] + f" Topic {c_i + 1}",
+                    front=f"Key concept #{c_i + 1} from {spec['name']}'s notes?",
+                    back="Reviewed summary definition and formula from stored PDF.",
+                    difficulty="Medium",
+                    ease_rating="Difficult" if spec["username"] == "priya_bio" else "Easy",
+                    is_favorite=(c_i == 0),
+                )
+            )
+
+        if spec["has_plan"]:
+            exam_dt = (now + timedelta(days=10)).strftime("%Y-%m-%d")
+            tasks = generate_study_tasks(
+                exam_date_str=exam_dt,
+                subjects_or_modules=["Computer Science", "Mathematics"],
+                topics=[{"topic": "A* Heuristic Search", "module": "Algorithms", "priority": "High"}],
+                daily_hours=spec["goal"],
+                preferences={"session_minutes": 45},
+                weak_topic_names=set(),
+            )
+            if tasks:
+                tasks[0]["status"] = "completed"
+            db.add(
+                models.StudyPlan(
+                    user_id=user.id,
+                    subject_id=target_subj_id,
+                    title=f"{spec['name'].split()[0]}'s Exam Revision Plan",
+                    exam_date=exam_dt,
+                    daily_hours=spec["goal"],
+                    subjects_json=json.dumps(["Computer Science", "Mathematics"]),
+                    preferences_json=json.dumps({"session_minutes": 45}),
+                    tasks_json=json.dumps(tasks),
+                )
+            )
+
+        created += 1
+
+    db.commit()
+    return {"status": "ok", "created": created, "total_sample_students": len(cohort_specs)}

@@ -17,6 +17,7 @@ from .. import models
 from ..database import UPLOADS_DIR, get_db
 from ..services.adaptive_service import get_weak_topics_summary
 from ..services.auth_service import ensure_default_subject, hash_password
+from ..services.sample_data_service import seed_sample_cohort_for_admin
 from ..services.pdf_service import (
     NoExtractableTextError,
     extract_chapters_and_topics,
@@ -469,6 +470,21 @@ def admin_overview(
 
     recent_updates = _latest_student_updates(db, user_map, student_ids, limit=25)
 
+    attempted_rows = [r for r in student_rows if r["quizzes_attempted"] > 0]
+    top_performer = max(attempted_rows, key=lambda r: (r["average_score"], r["best_score"], r["quizzes_attempted"])) if attempted_rows else None
+    needs_attention = max(
+        student_rows,
+        key=lambda r: (
+            r["weak_topics_count"],
+            (100.0 - r["average_score"]) if r["quizzes_attempted"] > 0 else -1.0,
+        ),
+    ) if student_rows and (any(r["weak_topics_count"] > 0 for r in student_rows) or attempted_rows) else None
+    most_active = max(
+        student_rows,
+        key=lambda r: (r["documents_count"] + r["notebooks_count"] + r["quizzes_attempted"], r["total_study_hours"]),
+    ) if student_rows else None
+    newest_student = max(student_rows, key=lambda r: r["created_at"]) if student_rows else None
+
     return {
         "stats": {
             "total_students": len(student_rows),
@@ -480,12 +496,27 @@ def admin_overview(
             "total_study_hours": total_hours,
             "subjects_count": subjects_count,
         },
+        "spotlights": {
+            "top_performer": top_performer,
+            "needs_attention": needs_attention,
+            "most_active": most_active,
+            "newest_student": newest_student,
+        },
         "students": student_rows,
         "subject_distribution": subject_distribution,
         "recent_activity": recent_activity,
         "recent_quiz_results": recent_quiz_results,
         "recent_updates": recent_updates,
     }
+
+
+@router.post("/load-sample-students")
+def admin_load_sample_students(
+    _admin: models.User = Depends(get_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Populate realistic showcase student accounts with notes, notebooks, and quiz marks."""
+    return seed_sample_cohort_for_admin(db)
 
 
 @router.post("/students")

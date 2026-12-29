@@ -20,6 +20,9 @@ import {
   Activity,
   ExternalLink,
   Layers,
+  Sparkles,
+  AlertTriangle,
+  Trophy,
 } from 'lucide-react'
 import {
   ResponsiveContainer,
@@ -250,6 +253,25 @@ export default function AdminPage() {
     }
   }
 
+  const handleLoadSampleStudents = async () => {
+    setActionLoading(true)
+    setMessage({ type: '', text: '' })
+    try {
+      const res = await apiRequest('/api/admin/load-sample-students', { method: 'POST' })
+      setMessage({
+        type: 'success',
+        text: res.created > 0
+          ? `Added ${res.created} showcase student(s) with notes, notebooks, and quiz marks.`
+          : 'Showcase sample students are already loaded.',
+      })
+      await loadOverview()
+    } catch (err) {
+      setMessage({ type: 'danger', text: err.message })
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
   const allStudents = overview?.students || []
   const filteredStudents = useMemo(() => {
     const q = searchTerm.trim().toLowerCase()
@@ -282,10 +304,50 @@ export default function AdminPage() {
   }
 
   const stats = overview?.stats || {}
+  const spotlights = overview?.spotlights || {}
   const subjectDist = overview?.subject_distribution || []
   const recentActivity = overview?.recent_activity || []
   const recentQuizResults = overview?.recent_quiz_results || []
   const recentUpdates = overview?.recent_updates || []
+
+  const spotlightCards = [
+    {
+      key: 'top_performer',
+      badge: 'Top Quiz Scorer',
+      badgeClass: 'badge-success',
+      icon: Trophy,
+      color: 'var(--success)',
+      student: spotlights.top_performer,
+      metricLine: (st) => `${st.average_score}% avg • Latest ${st.latest_quiz_marks || `${st.quizzes_attempted} quizzes`}`,
+    },
+    {
+      key: 'needs_attention',
+      badge: 'Needs Attention',
+      badgeClass: 'badge-warning',
+      icon: AlertTriangle,
+      color: 'var(--warning)',
+      student: spotlights.needs_attention,
+      metricLine: (st) => `${st.weak_topics_count} weak topic(s) • ${st.average_score}% avg`,
+    },
+    {
+      key: 'most_active',
+      badge: 'Most Active Learner',
+      badgeClass: 'badge-primary',
+      icon: Activity,
+      color: 'var(--primary)',
+      student: spotlights.most_active,
+      metricLine: (st) => `${st.documents_count} notes • ${st.notebooks_count} notebooks • ${st.total_study_hours}h`,
+    },
+    {
+      key: 'newest_student',
+      badge: 'Newest Joined',
+      badgeClass: 'badge-neutral',
+      icon: UserPlus,
+      color: 'var(--accent)',
+      student: spotlights.newest_student,
+      metricLine: (st) => st.quizzes_attempted === 0 && st.documents_count === 0 ? 'Fresh account (0 activity yet)' : `${st.documents_count} notes • ${st.quizzes_attempted} quizzes`,
+    },
+  ].filter((c) => c.student)
 
   const kpis = [
     { label: `Students (${stats.active_students ?? 0} Active)`, value: stats.total_students ?? 0, icon: Users, bg: 'var(--primary-soft)', color: 'var(--primary)' },
@@ -316,6 +378,64 @@ export default function AdminPage() {
           )
         })}
       </div>
+
+      {/* Student Detail Spotlights */}
+      {spotlightCards.length > 0 && (
+        <div className="card" style={{ marginBottom: 20 }}>
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">
+                <Sparkles size={18} color="var(--primary)" /> Student Detail Spotlights
+              </h3>
+              <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                Quick highlights across all students — click any card to inspect full quiz marks, uploaded PDFs, and updates.
+              </span>
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+            {spotlightCards.map((card) => {
+              const Icon = card.icon
+              const st = card.student
+              return (
+                <div
+                  key={card.key}
+                  onClick={() => handleInspectStudent(st.id)}
+                  style={{
+                    padding: 13,
+                    borderRadius: 12,
+                    background: 'var(--surface-alt)',
+                    border: selectedStudent === st.id ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <span className={`badge ${card.badgeClass}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Icon size={12} /> {card.badge}
+                    </span>
+                    <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>@{st.username}</span>
+                  </div>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.96rem' }}>{st.name}</div>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                      {card.metricLine(st)}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.74rem', color: 'var(--text-muted)', borderTop: '1px solid var(--border)', paddingTop: 6 }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 155 }}>
+                      {st.last_update_summary}
+                    </span>
+                    <span style={{ color: 'var(--primary)', fontWeight: 600 }}>Inspect →</span>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {/* All Students Management Table */}
       <div className="card" style={{ marginBottom: 20 }}>
@@ -354,6 +474,9 @@ export default function AdminPage() {
             </select>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowAddStudent(true)}>
               <UserPlus size={14} /> Add Student
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={handleLoadSampleStudents} disabled={actionLoading}>
+              <Sparkles size={14} /> Load Sample Students
             </button>
             <a
               className="btn btn-secondary btn-sm"
@@ -517,6 +640,42 @@ export default function AdminPage() {
             <p style={{ color: 'var(--text-muted)' }}>Loading full student profile, quiz marks, and updates...</p>
           ) : (
             <div>
+              {/* 6-Spot Quick Student Profile Summary */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 10, marginBottom: 14 }}>
+                <div style={{ padding: 10, borderRadius: 9, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>Account &amp; Status</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>{studentDetail.student.is_active ? 'Active Student' : 'Suspended'}</div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Joined {formatShortDate(studentDetail.student.created_at)}</div>
+                </div>
+                <div style={{ padding: 10, borderRadius: 9, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>Quiz Marks</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>Avg {studentDetail.student.average_score}% • Best {studentDetail.student.best_score}%</div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                    {studentDetail.student.latest_quiz_marks ? `Latest: ${studentDetail.student.latest_quiz_marks}` : '0 quizzes attempted'}
+                  </div>
+                </div>
+                <div style={{ padding: 10, borderRadius: 9, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>Uploaded Notes &amp; PDFs</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>{studentDetail.student.documents_count} Docs ({studentDetail.student.pdf_count} PDFs)</div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{studentDetail.notes.length} saved AI summaries</div>
+                </div>
+                <div style={{ padding: 10, borderRadius: 9, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>Concept Notebooks</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>{studentDetail.concept_notebooks.length} Notebooks</div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Adaptive topic guides</div>
+                </div>
+                <div style={{ padding: 10, borderRadius: 9, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>Study Hours &amp; Plans</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>{studentDetail.student.total_study_hours}h Studied</div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{studentDetail.study_plans.length} plan(s) • {studentDetail.student.daily_study_goal_hours}h/day goal</div>
+                </div>
+                <div style={{ padding: 10, borderRadius: 9, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>Topics &amp; Flashcards</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>{studentDetail.student.topics_studied} Studied ({studentDetail.student.weak_topics_count} weak)</div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{studentDetail.flashcards_summary.total} flashcards saved</div>
+                </div>
+              </div>
+
               <div className="tabs" style={{ marginBottom: 14 }}>
                 <button type="button" className={`tab-btn ${detailTab === 'quizzes' ? 'active' : ''}`} onClick={() => setDetailTab('quizzes')}>
                   Quiz Marks ({studentDetail.quiz_history.length})

@@ -499,10 +499,13 @@ def test_gemini_settings_and_admin_portal(client, auth_headers):
     assert admin_dl.status_code == 200
     assert admin_dl.content.startswith(b"%PDF")
 
-    # Overview includes recent quiz marks & student updates, and Admin can inspect Q&A marks
+    # Overview includes spotlights, recent quiz marks & student updates, and Admin can inspect Q&A marks
     ov_full = client.get("/api/admin/overview", headers=admin_hdr).json()
+    assert "spotlights" in ov_full
+    assert ov_full["spotlights"]["top_performer"] is not None
     assert len(ov_full["recent_quiz_results"]) >= 1
     assert len(ov_full["recent_updates"]) >= 1
+    assert client.post("/api/admin/load-sample-students", headers=admin_hdr).status_code == 200
     first_qr_id = ov_full["recent_quiz_results"][0]["result_id"]
     qr_detail = client.get(f"/api/admin/quiz-results/{first_qr_id}", headers=admin_hdr)
     assert qr_detail.status_code == 200

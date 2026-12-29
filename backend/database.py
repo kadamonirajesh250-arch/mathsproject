@@ -83,6 +83,7 @@ def init_db():
     """Create all tables, run safe migrations, and ensure default subjects exist."""
     from . import models  # noqa: F401
     from .services.auth_service import ensure_default_subject, hash_password
+    from .services.sample_data_service import seed_sample_cohort_for_admin
 
     Base.metadata.create_all(bind=engine)
     # Safe migrations for existing SQLite databases
@@ -152,6 +153,9 @@ def init_db():
                 else:
                     db.delete(subj)
         db.commit()
+
+        if db.query(models.User).filter(models.User.role != "admin").count() == 0:
+            seed_sample_cohort_for_admin(db)
 
         for usr in db.query(models.User).all():
             ensure_default_subject(db, usr.id)
