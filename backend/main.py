@@ -98,6 +98,22 @@ def health_check():
     }
 
 
+PRESENTATION_FILE = Path(__file__).resolve().parent / "assets" / "StudyBuddy_Final_Year_Project_Presentation.pptx"
+
+
+@app.get("/api/presentation")
+@app.get("/StudyBuddy_Final_Year_Project_Presentation.pptx", include_in_schema=False)
+def download_presentation():
+    """Serve the 15-slide StudyBuddy Final Year Project PowerPoint presentation."""
+    if not PRESENTATION_FILE.is_file():
+        raise HTTPException(status_code=404, detail="Presentation file not found.")
+    return FileResponse(
+        PRESENTATION_FILE,
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        filename="StudyBuddy_Final_Year_Project_Presentation.pptx",
+    )
+
+
 # Serve production frontend build with SPA fallback
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if FRONTEND_DIST.exists():

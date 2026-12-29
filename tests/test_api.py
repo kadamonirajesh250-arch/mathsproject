@@ -41,6 +41,9 @@ def auth_headers(client):
 def test_health_and_auth_guard(client):
     assert client.get("/api/health").status_code == 200
     assert client.get("/api/auth/me").status_code == 401
+    pptx_res = client.get("/api/presentation")
+    assert pptx_res.status_code == 200
+    assert pptx_res.content[:2] == b"PK"
 
 
 def test_new_student_starts_at_all_zeros_and_optional_samples(client, auth_headers):
