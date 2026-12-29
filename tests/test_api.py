@@ -645,6 +645,30 @@ def test_replace_pdf_serves_from_blob_and_signed_tokens(client):
     assert dl_res.headers["content-type"].startswith("application/pdf")
     assert dl_res.content.startswith(b"%PDF")
 
+    # Sync endpoint restores documents onto another container cleanly and maps IDs
+    sync_res = client.post(
+        "/api/notes/sync",
+        headers=headers,
+        json={
+            "documents": [
+                {
+                    "local_id": 777,
+                    "title": "Synced Across Tabs PDF",
+                    "subject_name": "Physics",
+                    "module_name": "Thermodynamics",
+                    "file_type": "pdf",
+                    "filename": "synced.pdf",
+                    "extracted_text": "# Entropy\nEntropy measures disorder in a thermodynamic system.",
+                }
+            ]
+        },
+    )
+    assert sync_res.status_code == 200
+    sync_data = sync_res.json()
+    assert sync_data["synced"] == 1
+    assert "777" in sync_data["id_map"]
+    assert any(d["title"] == "Synced Across Tabs PDF" for d in sync_data["documents"])
+
 
 def test_concept_notebook_generation_refinement_and_pdf_export(client):
     reg = client.post(

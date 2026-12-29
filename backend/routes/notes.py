@@ -87,8 +87,26 @@ class SummarizeRequest(BaseModel):
     save_to_notes: bool = True
 
 
-def _serialize_doc(doc: models.Document, subject_name: str = "") -> dict:
-    return {
+class SyncDocumentItem(BaseModel):
+    local_id: Optional[int] = None
+    title: str
+    subject_name: str = "General"
+    module_name: str = "General"
+    file_type: str = "pdf"
+    filename: Optional[str] = None
+    extracted_text: str = ""
+    chapters: List[str] = []
+    topics: List[str] = []
+    page_count: int = 1
+    word_count: int = 0
+
+
+class SyncDocumentsRequest(BaseModel):
+    documents: List[SyncDocumentItem] = []
+
+
+def _serialize_doc(doc: models.Document, subject_name: str = "", include_text: bool = False) -> dict:
+    payload = {
         "id": doc.id,
         "subject_id": doc.subject_id,
         "subject_name": subject_name or "General",
@@ -103,6 +121,9 @@ def _serialize_doc(doc: models.Document, subject_name: str = "") -> dict:
         "preview": (doc.extracted_text[:280] + "...") if len(doc.extracted_text) > 280 else doc.extracted_text,
         "created_at": doc.created_at.isoformat(),
     }
+    if include_text:
+        payload["extracted_text"] = doc.extracted_text
+    return payload
 
 
 def _resolve_subject(
@@ -390,7 +411,7 @@ def update_document(
     db.commit()
     db.refresh(doc)
     subj = db.query(models.Subject).filter(models.Subject.id == doc.subject_id).first()
-    return {"document": _serialize_doc(doc, subj.name if subj else "General")}
+    return {"document": _serialize_doc(doc, subj.name if subj else "General", include_text=True)}
 
 
 @router.get("/documents/{doc_id}/file")
@@ -514,7 +535,7 @@ async def upload_document(
     )
     db.commit()
     db.refresh(doc)
-    return {"document": _serialize_doc(doc, subj.name)}
+    return {"document": _serialize_doc(doc, subj.name, include_text=True)}
 
 
 @router.post("/documents/{doc_id}/replace")
@@ -623,7 +644,7 @@ def paste_notes(
     )
     db.commit()
     db.refresh(doc)
-    return {"document": _serialize_doc(doc, subj.name)}
+    return {"document": _serialize_doc(doc, subj.name, include_text=True)}
 
 
 @router.post("/search-links")
@@ -701,7 +722,7 @@ def create_notes_with_agent(
         )
         db.commit()
         db.refresh(doc)
-        saved_doc = _serialize_doc(doc, subj.name)
+        saved_doc = _serialize_doc(doc, subj.name, include_text=True)
 
     return {
         "topic": topic,
@@ -805,7 +826,90 @@ def generate_pdf_from_topics(
         "content": markdown_preview,
         "ai_provider": sec_res.get("ai_provider", "gemini"),
         "ai_error": sec_res.get("ai_error"),
-        "document": _serialize_doc(doc, subj.name),
+        "document": _serialize_doc(doc, subj.name, include_text=True),
+    }
+
+
+@router.post("/sync")
+def sync_documents(
+    payload: SyncDocumentsRequest,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Restore uploaded/created documents onto the active container when running across serverless instances."""
+    existing_docs = db.query(models.Document).filter(models.Document.user_id == user.id).all()
+    existing_map = {
+        ((d.title or "").strip().lower(), (d.file_type or "").strip().lower()): d
+        for d in existing_docs
+    }
+
+    id_map: dict[str, int] = {}
+    synced_count = 0
+
+    for item in payload.documents[:25]:
+        title = item.title.strip()
+        text = item.extracted_text.strip()
+        if not title or not text:
+            continue
+        key = (title.lower(), (item.file_type or "pdf").strip().lower())
+        existing = existing_map.get(key)
+        if existing:
+            if item.local_id is not None:
+                id_map[str(item.local_id)] = existing.id
+            continue
+
+        subj = _resolve_subject(db, user.id, subject_name=item.subject_name)
+        category_label = (item.module_name or "").strip() or subj.name
+        known_topics = [t.name for t in db.query(models.Topic).filter(models.Topic.subject_id == subj.id).all()]
+        meta = extract_chapters_and_topics(text, known_topics, doc_title=title)
+        merged_topics = list(dict.fromkeys([*(item.topics or []), *meta["topics"]]))[:30]
+        chapters = item.chapters or meta["chapters"]
+
+        blob = None
+        if (item.file_type or "pdf").lower() == "pdf":
+            paras = [p.strip() for p in text.split("\n\n") if p.strip()] or [text]
+            try:
+                blob = build_text_pdf_bytes(title, [(category_label, paras[:40])])
+            except Exception:
+                blob = None
+
+        new_doc = models.Document(
+            user_id=user.id,
+            subject_id=subj.id,
+            module_name=category_label,
+            title=title,
+            filename=sanitize_filename(item.filename) if item.filename else None,
+            file_type=(item.file_type or "pdf").lower(),
+            file_path=None,
+            file_blob=blob,
+            extracted_text=text,
+            extracted_chapters_json=json.dumps(chapters),
+            extracted_topics_json=json.dumps(merged_topics),
+            word_count=item.word_count or len(text.split()),
+            page_count=max(1, item.page_count or 1),
+        )
+        db.add(new_doc)
+        db.flush()
+        sync_document_topics(db, subj.id, category_label, merged_topics)
+        existing_map[key] = new_doc
+        if item.local_id is not None:
+            id_map[str(item.local_id)] = new_doc.id
+        synced_count += 1
+
+    if synced_count:
+        db.commit()
+
+    all_docs = (
+        db.query(models.Document)
+        .filter(models.Document.user_id == user.id)
+        .order_by(models.Document.created_at.desc())
+        .all()
+    )
+    subj_map = {s.id: s.name for s in db.query(models.Subject).filter(models.Subject.user_id == user.id).all()}
+    return {
+        "synced": synced_count,
+        "id_map": id_map,
+        "documents": [_serialize_doc(d, subj_map.get(d.subject_id, "General")) for d in all_docs],
     }
 
 
