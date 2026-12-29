@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .. import models
-from ..database import get_db
+from ..database import IS_PERSISTENT_DB, get_db
 from ..services.pdf_service import build_text_pdf_bytes, safe_content_disposition_filename
 from .deps import get_current_user, get_gemini_for_user
 
@@ -36,6 +36,16 @@ class CreateNotebookRequest(BaseModel):
 class RefineNotebookRequest(BaseModel):
     instruction: str = Field(..., min_length=1, max_length=1000)
     preferences: Optional[NotebookPreferences] = None
+    topic: str = ""
+    title: str = ""
+    subject_name: str = ""
+    sections: Optional[Dict[str, Any]] = None
+
+
+class ExportNotebookPdfRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255)
+    topic: str = ""
+    sections: Dict[str, Any] = Field(default_factory=dict)
 
 
 def _serialize_notebook(nb: models.ConceptNotebook, subject_name: str = "General") -> dict:
@@ -207,7 +217,38 @@ def refine_notebook(
         .first()
     )
     if not nb:
-        raise HTTPException(status_code=404, detail="Concept notebook not found.")
+        if not IS_PERSISTENT_DB and payload.topic.strip():
+            # Recover notebook seamlessly when routed to another ephemeral Vercel container
+            now = datetime.now(timezone.utc)
+            fallback_subj_name = payload.subject_name.strip() or "General"
+            subj = (
+                db.query(models.Subject)
+                .filter(models.Subject.user_id == user.id, models.Subject.name.ilike(fallback_subj_name))
+                .first()
+            )
+            if not subj:
+                subj = (
+                    db.query(models.Subject)
+                    .filter(models.Subject.user_id == user.id)
+                    .order_by(models.Subject.id.asc())
+                    .first()
+                )
+            nb = models.ConceptNotebook(
+                user_id=user.id,
+                subject_id=subj.id if subj else None,
+                title=payload.title.strip() or f"{payload.topic.strip()} — Concept Notebook",
+                topic=payload.topic.strip(),
+                preferences_json=json.dumps(payload.preferences.model_dump() if payload.preferences else {}),
+                sections_json=json.dumps(payload.sections or {}),
+                refinements_json="[]",
+                ai_provider="local-fallback",
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(nb)
+            db.flush()
+        else:
+            raise HTTPException(status_code=404, detail="Concept notebook not found.")
 
     instruction = payload.instruction.strip()
     if not instruction:
@@ -276,30 +317,12 @@ def refine_notebook(
     }
 
 
-@router.get("/{notebook_id}/pdf")
-def export_notebook_pdf(
-    notebook_id: int,
-    user: models.User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    nb = (
-        db.query(models.ConceptNotebook)
-        .filter(models.ConceptNotebook.id == notebook_id, models.ConceptNotebook.user_id == user.id)
-        .first()
-    )
-    if not nb:
-        raise HTTPException(status_code=404, detail="Concept notebook not found.")
-
-    try:
-        sec = json.loads(nb.sections_json or "{}")
-    except json.JSONDecodeError:
-        sec = {}
-
+def _build_notebook_pdf_bytes(title: str, topic: str, sec: dict) -> tuple[bytes, str]:
     pdf_sections: List[tuple] = []
     bp = sec.get("big_picture") or {}
     if bp:
         pdf_sections.append((
-            bp.get("headline") or f"Big Picture: {nb.topic}",
+            bp.get("headline") or f"Big Picture: {topic or title}",
             [
                 bp.get("simple_summary", ""),
                 f"Why It Matters: {bp.get('why_it_matters', '')}",
@@ -329,9 +352,45 @@ def export_notebook_pdf(
     if sec.get("cheat_sheet"):
         pdf_sections.append(("1-Minute Revision Cheat Sheet", [f"- {item}" for item in sec["cheat_sheet"]]))
 
-    pdf_bytes = build_text_pdf_bytes(nb.title, pdf_sections or [(nb.topic, [nb.title])])
-    slug = re.sub(r"[^A-Za-z0-9\-]+", "_", nb.title).strip("_")[:50] or "concept_notebook"
-    dl_name = safe_content_disposition_filename(f"{slug}.pdf")
+    pdf_bytes = build_text_pdf_bytes(title, pdf_sections or [(topic or title, [title])])
+    slug = re.sub(r"[^A-Za-z0-9\-]+", "_", title).strip("_")[:50] or "concept_notebook"
+    return pdf_bytes, safe_content_disposition_filename(f"{slug}.pdf")
+
+
+@router.post("/export-pdf")
+def export_notebook_pdf_stateless(
+    payload: ExportNotebookPdfRequest,
+    _user: models.User = Depends(get_current_user),
+):
+    """Export an active Concept Notebook directly to PDF across serverless containers."""
+    pdf_bytes, dl_name = _build_notebook_pdf_bytes(payload.title.strip(), payload.topic.strip(), payload.sections)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{dl_name}"'},
+    )
+
+
+@router.get("/{notebook_id}/pdf")
+def export_notebook_pdf(
+    notebook_id: int,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    nb = (
+        db.query(models.ConceptNotebook)
+        .filter(models.ConceptNotebook.id == notebook_id, models.ConceptNotebook.user_id == user.id)
+        .first()
+    )
+    if not nb:
+        raise HTTPException(status_code=404, detail="Concept notebook not found.")
+
+    try:
+        sec = json.loads(nb.sections_json or "{}")
+    except json.JSONDecodeError:
+        sec = {}
+
+    pdf_bytes, dl_name = _build_notebook_pdf_bytes(nb.title, nb.topic, sec)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

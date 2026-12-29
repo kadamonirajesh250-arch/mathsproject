@@ -697,6 +697,37 @@ def test_concept_notebook_generation_refinement_and_pdf_export(client):
     assert pdf_res.status_code == 200
     assert pdf_res.content.startswith(b"%PDF")
 
+    # Stateless export-pdf works cleanly across containers
+    stateless_pdf = client.post(
+        "/api/notebooks/export-pdf",
+        headers=hdr,
+        json={"title": refined_nb["title"], "topic": refined_nb["topic"], "sections": refined_nb["sections"]},
+    )
+    assert stateless_pdf.status_code == 200
+    assert stateless_pdf.content.startswith(b"%PDF")
+
+    # Ephemeral container recovery for /refine when notebook id is on another instance
+    from backend.routes import notebooks as nb_routes
+    assert client.post("/api/notebooks/99999/refine", headers=hdr, json={"instruction": "More examples"}).status_code == 404
+    original_flag = nb_routes.IS_PERSISTENT_DB
+    try:
+        nb_routes.IS_PERSISTENT_DB = False
+        ephem_ref = client.post(
+            "/api/notebooks/99999/refine",
+            headers=hdr,
+            json={
+                "instruction": "Add more real-world examples",
+                "topic": "Thermodynamics",
+                "title": "thermodynamic — Concept Notebook",
+                "subject_name": "General",
+                "sections": refined_nb["sections"],
+            },
+        )
+        assert ephem_ref.status_code == 200
+        assert ephem_ref.json()["notebook"]["preferences"]["real_world_examples"] == 5
+    finally:
+        nb_routes.IS_PERSISTENT_DB = original_flag
+
     # Verify mixed-case username registration & login round-trip
     mx_reg = client.post(
         "/api/auth/register",

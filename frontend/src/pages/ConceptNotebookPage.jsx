@@ -15,7 +15,7 @@ import {
   CheckSquare,
   RefreshCw,
 } from 'lucide-react'
-import { apiRequest, getDownloadUrl } from '../api/client'
+import { apiRequest, getStoredToken } from '../api/client'
 import ConfirmModal from '../components/ConfirmModal'
 
 const SIMPLICITY_OPTIONS = [
@@ -44,7 +44,26 @@ export default function ConceptNotebookPage({ onQuizDocument }) {
   const [notebooks, setNotebooks] = useState([])
   const [documents, setDocuments] = useState([])
   const [subjects, setSubjects] = useState([])
-  const [activeNotebook, setActiveNotebook] = useState(null)
+  const [activeNotebook, setActiveNotebook] = useState(() => {
+    try {
+      const saved = localStorage.getItem('study_buddy_active_notebook')
+      return saved ? JSON.parse(saved) : null
+    } catch {
+      return null
+    }
+  })
+
+  useEffect(() => {
+    try {
+      if (activeNotebook) {
+        localStorage.setItem('study_buddy_active_notebook', JSON.stringify(activeNotebook))
+      } else {
+        localStorage.removeItem('study_buddy_active_notebook')
+      }
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [activeNotebook])
 
   // Builder form state
   const [topic, setTopic] = useState('')
@@ -109,7 +128,13 @@ export default function ConceptNotebookPage({ onQuizDocument }) {
       setRevealedHints({})
       setRevealedAnswers({})
     } catch (err) {
-      setStatusMsg({ type: 'danger', text: err.message })
+      const localMatch = notebooks.find((n) => n.id === nbId)
+      if (localMatch) {
+        setActiveNotebook(localMatch)
+        syncPrefsFromNotebook(localMatch)
+      } else {
+        setStatusMsg({ type: 'danger', text: err.message })
+      }
     }
   }
 
@@ -166,6 +191,10 @@ export default function ConceptNotebookPage({ onQuizDocument }) {
         method: 'POST',
         body: JSON.stringify({
           instruction: text,
+          topic: activeNotebook.topic,
+          title: activeNotebook.title,
+          subject_name: activeNotebook.subject_name || 'General',
+          sections: activeNotebook.sections || {},
           preferences: {
             real_world_examples: Number(realWorldExamples),
             theory_depth: Number(theoryDepth),
@@ -189,6 +218,37 @@ export default function ConceptNotebookPage({ onQuizDocument }) {
       setStatusMsg({ type: 'danger', text: err.message })
     } finally {
       setRefining(false)
+    }
+  }
+
+  const handleDownloadPdf = async () => {
+    if (!activeNotebook) return
+    try {
+      const token = getStoredToken()
+      const res = await fetch('/api/notebooks/export-pdf', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          title: activeNotebook.title || `${activeNotebook.topic} — Concept Notebook`,
+          topic: activeNotebook.topic || '',
+          sections: activeNotebook.sections || {},
+        }),
+      })
+      if (!res.ok) throw new Error('Could not export PDF.')
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${(activeNotebook.title || 'concept_notebook').replace(/[^a-zA-Z0-9_-]+/g, '_')}.pdf`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setStatusMsg({ type: 'danger', text: err.message })
     }
   }
 
@@ -428,14 +488,13 @@ export default function ConceptNotebookPage({ onQuizDocument }) {
                   </div>
 
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <a
+                    <button
+                      type="button"
                       className="btn btn-secondary btn-sm"
-                      href={getDownloadUrl(`/api/notebooks/${activeNotebook.id}/pdf`)}
-                      target="_blank"
-                      rel="noreferrer"
+                      onClick={handleDownloadPdf}
                     >
                       <Download size={14} /> Download PDF
-                    </a>
+                    </button>
                     {activeNotebook.document_id && onQuizDocument && (
                       <button
                         type="button"

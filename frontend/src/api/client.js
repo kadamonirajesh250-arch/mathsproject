@@ -12,6 +12,7 @@ export function setStoredToken(token) {
   } else {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
+    localStorage.removeItem("study_buddy_active_notebook");
   }
 }
 
