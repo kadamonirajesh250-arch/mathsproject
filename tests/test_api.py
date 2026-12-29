@@ -486,7 +486,27 @@ def test_gemini_settings_and_admin_portal(client, auth_headers):
 
     detail_res = client.get(f"/api/admin/students/{added_id}", headers=admin_hdr)
     assert detail_res.status_code == 200
-    assert detail_res.json()["student"]["documents_count"] == 1
+    detail_data = detail_res.json()
+    assert detail_data["student"]["documents_count"] == 1
+    assert "concept_notebooks" in detail_data
+    assert "study_plans" in detail_data
+    assert "flashcards_summary" in detail_data
+    assert len(detail_data["recent_updates"]) >= 1
+
+    # Admin can view/download a student's uploaded PDF file
+    uploaded_doc_id = detail_data["documents"][0]["id"]
+    admin_dl = client.get(f"/api/admin/documents/{uploaded_doc_id}/file", headers=admin_hdr)
+    assert admin_dl.status_code == 200
+    assert admin_dl.content.startswith(b"%PDF")
+
+    # Overview includes recent quiz marks & student updates, and Admin can inspect Q&A marks
+    ov_full = client.get("/api/admin/overview", headers=admin_hdr).json()
+    assert len(ov_full["recent_quiz_results"]) >= 1
+    assert len(ov_full["recent_updates"]) >= 1
+    first_qr_id = ov_full["recent_quiz_results"][0]["result_id"]
+    qr_detail = client.get(f"/api/admin/quiz-results/{first_qr_id}", headers=admin_hdr)
+    assert qr_detail.status_code == 200
+    assert len(qr_detail.json()["result"]["details"]) >= 1
 
     # Suspend & reactivate student
     assert client.patch(f"/api/admin/students/{added_id}/status", headers=admin_hdr, json={"is_active": False}).status_code == 200
