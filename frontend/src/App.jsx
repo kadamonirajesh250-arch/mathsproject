@@ -120,6 +120,10 @@ export default function App() {
   }, [])
 
   const navigateTo = (target) => {
+    if (user?.role === 'admin') {
+      setActiveTab(target === 'settings' ? 'settings' : 'admin')
+      return
+    }
     if (target === 'summarizer') {
       setNotesSubTab('summarizer')
       setActiveTab('notes')
@@ -251,8 +255,25 @@ export default function App() {
 
         <div className="page-content page-fade" key={activeTab}>
           <Suspense fallback={<div className="card">Loading workspace...</div>}>
-            {activeTab === 'admin' && user.role === 'admin' && <AdminPage />}
-            {activeTab === 'dashboard' && (
+            {user.role === 'admin' ? (
+              activeTab === 'settings' ? (
+                <SettingsPage
+                  user={user}
+                  onUserUpdated={(updated) => {
+                    setUser(updated)
+                    setStoredUser(updated)
+                  }}
+                  theme={theme}
+                  onToggleTheme={handleToggleTheme}
+                  onLogout={handleLogout}
+                  onNavigate={navigateTo}
+                />
+              ) : (
+                <AdminPage />
+              )
+            ) : (
+              <>
+                {activeTab === 'dashboard' && (
               <DashboardPage
                 onNavigate={navigateTo}
                 onPracticeWeakTopics={handlePracticeWeakTopics}
@@ -313,6 +334,8 @@ export default function App() {
                 onLogout={handleLogout}
                 onNavigate={navigateTo}
               />
+            )}
+              </>
             )}
           </Suspense>
         </div>

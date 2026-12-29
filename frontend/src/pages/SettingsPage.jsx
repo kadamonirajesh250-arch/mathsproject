@@ -145,7 +145,7 @@ export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme
         <div className="card">
           <div className="card-header">
             <h3 className="card-title">
-              <Settings size={18} color="var(--primary)" /> Student Profile &amp; Preferences
+              <Settings size={18} color="var(--primary)" /> {user?.role === 'admin' ? 'Administrator Profile & Preferences' : 'Student Profile & Preferences'}
             </h3>
           </div>
           <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
@@ -162,7 +162,7 @@ export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme
               <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
             </div>
             <div>
-              <label className="field-label">Daily Study Goal (Hours)</label>
+              <label className="field-label">Daily Goal (Hours)</label>
               <input className="input" type="number" step="0.5" min="0.5" max="12" value={dailyGoal} onChange={(e) => setDailyGoal(e.target.value)} />
             </div>
             <div>
@@ -270,27 +270,41 @@ export default function SettingsPage({ user, onUserUpdated, theme, onToggleTheme
               )}
             </div>
 
-            <div style={{ padding: 14, borderRadius: 10, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
-              <strong style={{ display: 'block', marginBottom: 6 }}>Sample Data &amp; Demo Mode</strong>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleLoadDemo(false)}>
-                  <Sparkles size={14} /> Load Sample Multi-Subject Notes
-                </button>
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => handleLoadDemo(true)}>
-                  <Database size={14} /> Load Demo Progress &amp; Weak Topics
+            {user?.role === 'admin' ? (
+              <div style={{ padding: 14, borderRadius: 10, background: 'var(--surface-alt)', border: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <strong>Administrator Workspace</strong>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Manage student accounts, quiz marks, and PDFs</div>
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate('admin')}>
+                  Open Admin Dashboard
                 </button>
               </div>
-            </div>
+            ) : (
+              <>
+                <div style={{ padding: 14, borderRadius: 10, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+                  <strong style={{ display: 'block', marginBottom: 6 }}>Sample Data &amp; Demo Mode</strong>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleLoadDemo(false)}>
+                      <Sparkles size={14} /> Load Sample Multi-Subject Notes
+                    </button>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => handleLoadDemo(true)}>
+                      <Database size={14} /> Load Demo Progress &amp; Weak Topics
+                    </button>
+                  </div>
+                </div>
 
-            <div style={{ padding: 14, borderRadius: 10, background: 'var(--surface-alt)', border: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <strong>Power BI CSV Exports</strong>
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Download all 5 CSV datasets &amp; README</div>
-              </div>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('progress')}>
-                Open Exports
-              </button>
-            </div>
+                <div style={{ padding: 14, borderRadius: 10, background: 'var(--surface-alt)', border: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <strong>Power BI CSV Exports</strong>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Download all 5 CSV datasets &amp; README</div>
+                  </div>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('progress')}>
+                    Open Exports
+                  </button>
+                </div>
+              </>
+            )}
 
             <button type="button" className="btn btn-danger" onClick={onLogout}>
               <LogOut size={16} /> Sign Out of Session

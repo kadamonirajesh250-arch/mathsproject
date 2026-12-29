@@ -17,13 +17,13 @@ import {
 
 export const NAV_ITEMS = [
   { id: 'admin', label: 'Admin Dashboard', icon: ShieldCheck, adminOnly: true },
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'notes', label: 'Notes & AI Studio', icon: FileText },
-  { id: 'notebook', label: 'Concept Notebook', icon: BookOpen },
-  { id: 'chat', label: 'Ask Study Buddy', icon: MessageSquare },
-  { id: 'practice', label: 'Quiz & Flashcards', icon: CheckSquare },
-  { id: 'progress', label: 'Progress & Weak Topics', icon: BarChart3 },
-  { id: 'planner', label: 'Study Planner', icon: CalendarDays },
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, studentOnly: true },
+  { id: 'notes', label: 'Notes & AI Studio', icon: FileText, studentOnly: true },
+  { id: 'notebook', label: 'Concept Notebook', icon: BookOpen, studentOnly: true },
+  { id: 'chat', label: 'Ask Study Buddy', icon: MessageSquare, studentOnly: true },
+  { id: 'practice', label: 'Quiz & Flashcards', icon: CheckSquare, studentOnly: true },
+  { id: 'progress', label: 'Progress & Weak Topics', icon: BarChart3, studentOnly: true },
+  { id: 'planner', label: 'Study Planner', icon: CalendarDays, studentOnly: true },
   { id: 'settings', label: 'Settings', icon: Settings },
 ]
 
@@ -57,7 +57,7 @@ export default function Sidebar({
         </div>
 
         <nav className="sidebar-nav">
-          {NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === 'admin').map((item) => {
+          {NAV_ITEMS.filter((item) => (user?.role === 'admin' ? !item.studentOnly : !item.adminOnly)).map((item) => {
             const Icon = item.icon
             return (
               <button
