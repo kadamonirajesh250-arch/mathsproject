@@ -102,6 +102,9 @@ PRESENTATION_FILE = Path(__file__).resolve().parent / "assets" / "StudyBuddy_Fin
 SLIDES_HTML_FILE = Path(__file__).resolve().parent / "assets" / "slides.html"
 
 
+SLIDE_SHOTS_DIR = Path(__file__).resolve().parent / "assets" / "slide_shots"
+
+
 @app.get("/slides", include_in_schema=False)
 @app.get("/api/slides")
 def view_animated_slides():
@@ -109,6 +112,17 @@ def view_animated_slides():
     if not SLIDES_HTML_FILE.is_file():
         raise HTTPException(status_code=404, detail="Slides page not found.")
     return FileResponse(SLIDES_HTML_FILE, media_type="text/html; charset=utf-8")
+
+
+@app.get("/slide_shots/{filename}", include_in_schema=False)
+@app.get("/api/slide_shots/{filename}", include_in_schema=False)
+def serve_slide_shot(filename: str):
+    """Serve slide screenshot assets cleanly."""
+    clean_name = Path(filename).name
+    target = (SLIDE_SHOTS_DIR / clean_name).resolve()
+    if not clean_name.endswith(".png") or not target.is_file() or not str(target).startswith(str(SLIDE_SHOTS_DIR.resolve())):
+        raise HTTPException(status_code=404, detail="Screenshot not found.")
+    return FileResponse(target, media_type="image/png")
 
 
 @app.get("/api/presentation")
