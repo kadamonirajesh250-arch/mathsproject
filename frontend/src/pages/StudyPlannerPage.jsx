@@ -251,6 +251,27 @@ export default function StudyPlannerPage() {
               </div>
             </div>
 
+            {documents.length > 0 && (
+              <div>
+                <label className="field-label">Uploaded PDFs &amp; Stored Notes ({documents.length})</label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {documents.map((d) => (
+                    <button
+                      key={d.id || d.title}
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        for (const t of d.topics || []) addTopicToPlan(t)
+                      }}
+                      title="Add topics from this document to your plan"
+                    >
+                      + {d.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {subjects.length > 0 && (
               <div>
                 <label className="field-label">Subjects to Cover</label>

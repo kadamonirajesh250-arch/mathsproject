@@ -17,7 +17,7 @@ import {
   Globe,
   RefreshCw,
 } from 'lucide-react'
-import { apiRequest, getDownloadUrl } from '../api/client'
+import { apiRequest, fetchDocumentBlobUrl, getDownloadUrl } from '../api/client'
 import MarkdownBlock from '../components/MarkdownBlock'
 import ConfirmModal from '../components/ConfirmModal'
 import SummarizerPage from './SummarizerPage'
@@ -38,6 +38,7 @@ export default function NotesLibraryPage({
   const [filterSubjectId, setFilterSubjectId] = useState('')
   const [selectedDoc, setSelectedDoc] = useState(null)
   const [showPdfPreview, setShowPdfPreview] = useState(false)
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState('')
   const fileInputRef = useRef(null)
 
   // Inline rename state
@@ -200,8 +201,22 @@ export default function NotesLibraryPage({
   const handleViewDoc = async (docId, preferPdfPreview = false) => {
     try {
       const res = await apiRequest(`/api/notes/documents/${docId}`)
-      setSelectedDoc(res.document)
-      setShowPdfPreview(Boolean(preferPdfPreview && res.document?.file_type === 'pdf'))
+      const doc = res.document
+      setSelectedDoc(doc)
+      const wantsPdf = Boolean(preferPdfPreview && doc?.file_type === 'pdf')
+      setShowPdfPreview(wantsPdf)
+      if (pdfPreviewUrl) {
+        URL.revokeObjectURL(pdfPreviewUrl)
+        setPdfPreviewUrl('')
+      }
+      if (wantsPdf && doc?.id) {
+        try {
+          const blobUrl = await fetchDocumentBlobUrl(doc.id)
+          setPdfPreviewUrl(blobUrl)
+        } catch {
+          setPdfPreviewUrl(getDownloadUrl(`/api/notes/documents/${doc.id}/file`))
+        }
+      }
     } catch (err) {
       setMessage({ type: 'danger', text: err.message })
     }
@@ -844,7 +859,18 @@ export default function NotesLibraryPage({
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          onClick={() => setShowPdfPreview((prev) => !prev)}
+                          onClick={async () => {
+                            const next = !showPdfPreview
+                            setShowPdfPreview(next)
+                            if (next && !pdfPreviewUrl && selectedDoc?.id) {
+                              try {
+                                const blobUrl = await fetchDocumentBlobUrl(selectedDoc.id)
+                                setPdfPreviewUrl(blobUrl)
+                              } catch {
+                                setPdfPreviewUrl(getDownloadUrl(`/api/notes/documents/${selectedDoc.id}/file`))
+                              }
+                            }
+                          }}
                         >
                           <Eye size={14} /> {showPdfPreview ? 'Show Text' : 'Preview PDF'}
                         </button>
@@ -906,7 +932,7 @@ export default function NotesLibraryPage({
                   {showPdfPreview && selectedDoc.file_type === 'pdf' ? (
                     <iframe
                       title={`PDF Preview - ${selectedDoc.title}`}
-                      src={getDownloadUrl(`/api/notes/documents/${selectedDoc.id}/file`)}
+                      src={pdfPreviewUrl || getDownloadUrl(`/api/notes/documents/${selectedDoc.id}/file`)}
                       style={{
                         width: '100%',
                         height: 360,

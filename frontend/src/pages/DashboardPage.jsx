@@ -26,6 +26,7 @@ import { apiRequest } from '../api/client'
 
 export default function DashboardPage({ onNavigate, onPracticeWeakTopics }) {
   const [data, setData] = useState(null)
+  const [documents, setDocuments] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadingStarter, setLoadingStarter] = useState(false)
   const [starterNotice, setStarterNotice] = useState('')
@@ -34,8 +35,12 @@ export default function DashboardPage({ onNavigate, onPracticeWeakTopics }) {
   const loadDashboard = async () => {
     setLoading(true)
     try {
-      const res = await apiRequest('/api/analytics/dashboard')
+      const [res, docsRes] = await Promise.all([
+        apiRequest('/api/analytics/dashboard'),
+        apiRequest('/api/notes/documents'),
+      ])
       setData(res)
+      setDocuments(docsRes?.documents || [])
     } catch (err) {
       setError(err.message)
     } finally {
@@ -132,6 +137,40 @@ export default function DashboardPage({ onNavigate, onPracticeWeakTopics }) {
           )
         })}
       </div>
+
+      {documents.length > 0 && (
+        <div className="card" style={{ marginBottom: 20 }}>
+          <div className="card-header">
+            <h3 className="card-title">
+              <FileText size={18} color="var(--primary)" /> Uploaded PDFs &amp; Stored Notes ({documents.length})
+            </h3>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('notes')}>
+                Open Notes &amp; AI Studio
+              </button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate('quiz')}>
+                Practice Quiz
+              </button>
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {documents.slice(0, 8).map((doc) => (
+              <button
+                key={doc.id || doc.title}
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onNavigate('notes')}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <span className="badge badge-primary" style={{ fontSize: '0.68rem' }}>
+                  {(doc.file_type || 'PDF').toUpperCase()}
+                </span>
+                <span>{doc.title}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="grid-2">
         <div className="card">
